@@ -1,87 +1,190 @@
-import pandas as pd
+#!/usr/bin/env python3
+"""
+金融分析工具主程序
+
+使用方法:
+    python main.py --code 600900              # 生成图表(保存到文件)
+    python main.py --code 600900 --show       # 生成并显示图表
+    python main.py --show 600900               # 显示指定公司的图表
+"""
+import argparse
+import sys
 import os
-from fin_analyzer import DataExtractor, DataProcessor, ChartGenerator
+import json
+import glob
 
-def create_mock_data():
-    """生成模拟的财务报表Excel文件用于测试"""
-    os.makedirs('data_source', exist_ok=True)
-    
-    # 模拟数据：时间, 营收, 净利
-    # 需要满足 TTM 计算逻辑：需要有 上年年报(12月) 和 上年同期(6月)
-    
-    # File 1: 2023 Semi-Annual (2023-06-30)
-    data1 = {
-        0: ['Revenue', 'NetProfit'],
-        1: [5000, 1000] # Value
-    }
-    pd.DataFrame(data1).to_excel('data_source/report_2023-06-30.xlsx', index=False, header=False)
-    
-    # File 2: 2023 Annual (2023-12-31)
-    data2 = {
-        0: ['Revenue', 'NetProfit'],
-        1: [12000, 2500]
-    }
-    pd.DataFrame(data2).to_excel('data_source/report_2023-12-31.xlsx', index=False, header=False)
-    
-    # File 3: 2024 Semi-Annual (2024-06-30)
-    data3 = {
-        0: ['Revenue', 'NetProfit'],
-        1: [6000, 1200]
-    }
-    pd.DataFrame(data3).to_excel('data_source/report_2024-06-30.xlsx', index=False, header=False)
+# 添加当前目录到路径
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-    print("Mock data created in 'data_source/' folder.")
-    return ['data_source/report_2023-06-30.xlsx', 
-            'data_source/report_2023-12-31.xlsx', 
-            'data_source/report_2024-06-30.xlsx']
+from fin_analyzer import FinancialAnalyzer
+
+
+def load_stock_mapping():
+    """加载股票代码到名称的映射"""
+    mapping_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stock_mapping.json')
+    if os.path.exists(mapping_file):
+        with open(mapping_file, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    return {}
+
+
+def get_company_name(code: str, mapping: dict) -> str:
+    """从映射中获取公司名称"""
+    return mapping.get(code, "")
+
+
+def find_latest_output():
+    """查找最新生成的图表目录"""
+    output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'output')
+    if not os.path.exists(output_dir):
+        return None
+    
+    # 查找所有包含 all_charts.png 的目录
+    dirs_with_charts = []
+    for root, dirs, files in os.walk(output_dir):
+        if 'all_charts.png' in files:
+            mtime = os.path.getmtime(os.path.join(root, 'all_charts.png'))
+            dirs_with_charts.append((mtime, root))
+    
+    if not dirs_with_charts:
+        return None
+    
+    # 按修改时间排序，返回最新的
+    dirs_with_charts.sort(reverse=True)
+    return dirs_with_charts[0][1]
+
+
+def find_output_by_code(code: str):
+    """根据股票代码查找图表目录"""
+    output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'output')
+    if not os.path.exists(output_dir):
+        return None
+    
+    # 查找所有包含 all_charts.png 且目录名包含code的目录
+    for root, dirs, files in os.walk(output_dir):
+        if 'all_charts.png' in files and code in os.path.basename(root):
+            return root
+    
+    return None
+
+
+def display_chart(chart_path: str):
+    """显示图表"""
+    print(f"\n显示图表: {chart_path}")
+    
+    # 使用系统默认程序打开图片
+    import subprocess
+    import platform
+    
+    try:
+        if platform.system() == 'Darwin':  # macOS
+            subprocess.run(['open', chart_path])
+        elif platform.system() == 'Linux':
+            subprocess.run(['xdg-open', chart_path])
+        elif platform.system() == 'Windows':
+            subprocess.run(['start', '', chart_path], shell=True)
+        else:
+            print(f"无法自动打开图片，请手动查看: {chart_path}")
+    except Exception as e:
+        print(f"无法打开图片: {e}")
+        print(f"请手动查看: {chart_path}")
+
 
 def main():
-    # 0. 准备数据
-    files = create_mock_data()
+    parser = argparse.ArgumentParser(description='金融数据分析工具')
+    parser.add_argument('--code', type=str, default=None,
+                       help='股票代码 (例如: 600900)')
+    parser.add_argument('--name', type=str, default=None,
+                       help='公司名称 (可选，默认从stock_mapping.json读取)')
+    parser.add_argument('--data-dir', type=str, default='company_data',
+                       help='数据目录 (默认: company_data)')
+    parser.add_argument('--output-dir', type=str, default='output',
+                       help='输出目录 (默认: output)')
+    parser.add_argument('--show', nargs='?', const=True, default=False,
+                       help='显示图表 (与--code一起使用则生成并显示，单独使用需指定股票代码，如: --show 600900)')
+
+    args = parser.parse_args()
+
+    print("\n" + "="*70)
+    print(" "*20 + "金融数据分析工具")
+    print("="*70)
+
+    # 处理三种模式:
+    # 1. --show 600900: 显示指定公司的图表
+    # 2. --code 600900 --show: 生成并显示
+    # 3. --code 600900 (无--show): 仅生成
+
+    # 模式1: --show 带参数 (无 --code) → 显示指定公司的图表
+    if args.show and args.show is not True and not args.code:
+        # --show 600900 形式
+        code_to_show = args.show
+        chart_dir = find_output_by_code(code_to_show)
+        if not chart_dir:
+            print(f"错误: 未找到股票代码 {code_to_show} 的图表")
+            print(f"请先生成图表: python main.py --code {code_to_show}")
+            sys.exit(1)
+        chart_path = os.path.join(chart_dir, 'all_charts.png')
+        display_chart(chart_path)
+        return
+
+    # 模式1b: 只有 --show (无参数) → 报错，要求指定代码
+    if args.show is True and not args.code:
+        print("错误: 请指定股票代码")
+        print("使用方法:")
+        print("  python main.py --code 600900              # 生成图表")
+        print("  python main.py --code 600900 --show       # 生成并显示图表")
+        print("  python main.py --show 600900               # 显示图表")
+        sys.exit(1)
+
+    # 需要 --code
+    if not args.code:
+        print("错误: 请指定股票代码")
+        print("使用方法:")
+        print("  python main.py --code 600900              # 生成图表")
+        print("  python main.py --code 600900 --show       # 生成并显示图表")
+        print("  python main.py --show 600900               # 显示图表")
+        sys.exit(1)
+
+    # 加载股票映射，获取公司名称
+    stock_mapping = load_stock_mapping()
+    company_name = args.name if args.name else get_company_name(args.code, stock_mapping)
     
-    # ---------------------------
-    # 模块一：数据提取
-    # ---------------------------
-    print("\n--- Step 1: Extraction ---")
-    extractor = DataExtractor()
-    # 这里的模拟数据是 'vertical' 方向 (Key在第一列)
-    extractor.extract_data(
-        file_list=files, 
-        orientation='vertical', 
-        keywords=['Revenue', 'NetProfit'], 
-        output_file='merged_finance_data.xlsx'
-    )
-    
-    # ---------------------------
-    # 模块二：数据处理
-    # ---------------------------
-    print("\n--- Step 2: Processing ---")
-    processor = DataProcessor('merged_finance_data.xlsx')
-    
-    # 1. 筛选：比如只看周五发布的数据（模拟数据都是周五或周末，演示API调用）
-    # processor.filter_by_weekday([0, 1, 2, 3, 4]) 
-    
-    # 2. 计算滚动数据 (TTM)
-    # 逻辑验证：
-    # 2024-06 Revenue TTM 应为: 
-    # 2023-12(12000) - 2023-06(5000) + 2024-06(6000) = 13000
-    df_processed = processor.calculate_rolling_ttm('Revenue')
-    print("Processed Data with TTM:")
-    print(df_processed[['Date', 'Revenue', 'Revenue_TTM']])
-    
-    # ---------------------------
-    # 模块三：图表生成
-    # ---------------------------
-    print("\n--- Step 3: Visualization ---")
-    # 我们画 原始营收(Bar) 和 TTM营收(Line)
-    viz = ChartGenerator(df_processed)
-    
-    viz.generate_chart(
-        y_columns=['Revenue', 'Revenue_TTM'], 
-        chart_types=['bar', 'line'],
-        title="Revenue Analysis (Original vs TTM)",
-        output_file="revenue_analysis.png"
-    )
+    if not company_name:
+        print(f"警告: 未找到股票代码 {args.code} 的公司名称，将使用空名称")
+
+    try:
+        # 创建分析器实例
+        analyzer = FinancialAnalyzer(
+            company_code=args.code,
+            company_name=company_name,
+            data_dir=args.data_dir,
+            output_dir=args.output_dir
+        )
+
+        # 运行完整分析
+        # --show 时显示图表，否则只保存
+        analyzer.load_data().run_full_analysis(show=args.show)
+
+        print("\n" + "="*70)
+        if args.show:
+            print("分析完成！图表已显示")
+        else:
+            print("分析完成！图表已保存")
+        print("="*70 + "\n")
+
+    except FileNotFoundError as e:
+        print(f"\n错误: 找不到数据文件 - {e}")
+        print(f"请确保在 {args.data_dir}/{args.code}/ 目录下存在以下文件:")
+        print(f"  - {args.code}_main_report.xls")
+        print(f"  - {args.code}_cash_report.xls")
+        print(f"  - {args.code}_value.xls")
+        sys.exit(1)
+    except Exception as e:
+        print(f"\n错误: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
