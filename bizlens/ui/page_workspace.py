@@ -223,6 +223,24 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         with st.container(border=True):
             _config_panel(repo, code, i, slot)
 
+    # PE 估值模块: 估值线口径 / 统计窗口 可选 (FR-16 配置化)
+    if config.get("module") == "pe_valuation":
+        c1, c2 = st.columns(2)
+        band_opts = {"both": "分位带 + 均值±1σ", "quantile": "仅分位带 (25/50/75)", "sigma": "仅均值±1σ"}
+        cur_bands = config.get("bands", "both")
+        bands = c1.selectbox(
+            "估值参考线", list(band_opts), index=list(band_opts).index(cur_bands),
+            format_func=lambda b: band_opts[b], key=f"ws_{i}_bands",
+        )
+        win_opts = {"all": "全历史", "5y": "近5年", "3y": "近3年"}
+        cur_win = config.get("window", "all")
+        window = c2.selectbox(
+            "统计窗口", list(win_opts), index=list(win_opts).index(cur_win),
+            format_func=lambda w: win_opts[w], key=f"ws_{i}_window",
+        )
+        if bands != cur_bands or window != cur_win:
+            slot["config"] = {**config, "bands": bands, "window": window}
+
     try:
         fig = build_figure(repo, code, slot["config"], start, end)
         if not fig.data:

@@ -115,6 +115,25 @@ def test_workspace_save_and_restore_layout(ui_env):
     assert repo.preset_get("测试布局", type_="workspace") is not None
 
 
+def test_workspace_pe_bands_selector(ui_env):
+    """PE 估值模块: UI 切换估值线口径/统计窗口 → 配置即时更新."""
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": "PE估值分析", "config": {"module": "pe_valuation", "range": "all", "bands": "both", "window": "all"}},
+        None, None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    at.selectbox(key="ws_0_bands").set_value("sigma").run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["bands"] == "sigma"
+    at.selectbox(key="ws_0_window").set_value("5y").run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["window"] == "5y"
+
+
 def test_report_page_generate(ui_env):
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=60)

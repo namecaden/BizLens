@@ -74,7 +74,7 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
             ],
         },
     ),
-    ("PE估值分析", {"module": "pe_valuation", "range": "all"}),
+    ("PE估值分析", {"module": "pe_valuation", "range": "all", "bands": "both", "window": "all"}),
     ("主营构成", {"module": "segments_composition", "range": "all", "classify_type": "按产品分类"}),
     (
         "多公司对比",
@@ -88,10 +88,16 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
 
 
 def seed_builtin_presets(repo: Repository) -> int:
-    """幂等写入内置预设 (已存在则跳过), 返回新增数量."""
+    """幂等写入内置预设, 返回新增数量.
+
+    已存在的内置预设若配置落后于代码定义, 自动升级 (内置预设以代码为准).
+    """
     added = 0
     for name, config in BUILTIN_PRESETS:
-        if repo.preset_get(name) is None:
+        existing = repo.preset_get(name)
+        if existing is None:
             repo.preset_save(name, config, builtin=True)
             added += 1
+        elif existing["builtin"] and existing["config"] != config:
+            repo.preset_save(name, config, builtin=True)
     return added

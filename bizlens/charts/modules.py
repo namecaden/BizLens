@@ -11,6 +11,23 @@ from bizlens.storage.models import BusinessSegment
 from bizlens.storage.repository import Repository
 
 
+def _pe_hline(fig: go.Figure, level: float, color: str, dash: str, label: str) -> None:
+    """在右轴 (PE 轴, y2) 上画水平参考线 + 标注.
+
+    注意: add_hline 不支持 secondary_y, 必须用 add_shape 显式指定 yref="y2",
+    否则线会画到左轴 (收盘价) 上.
+    """
+    fig.add_shape(
+        type="line", xref="paper", x0=0, x1=1, yref="y2", y0=level, y1=level,
+        line=dict(color=color, width=1, dash=dash), opacity=0.6,
+    )
+    fig.add_annotation(
+        xref="paper", x=1, xanchor="right", yref="y2", y=level,
+        text=label, showarrow=False, font=dict(size=10, color=color),
+        bgcolor="rgba(255,255,255,0.7)",
+    )
+
+
 def pe_valuation(
     repo: Repository,
     code: str,
@@ -19,7 +36,12 @@ def pe_valuation(
     end: pd.Timestamp | None,
     codes: list[str] | None = None,
 ) -> go.Figure:
-    """PE 估值分析: 收盘价(左) + PE静/PE TTM(右) + PE TTM 历史分位带."""
+    """PE 估值分析: 收盘价(左) + PE静/PE TTM(右) + 可配置估值参考线.
+
+    config 选项:
+    - bands: "quantile" (25/50/75 分位) / "sigma" (均值 ±1σ) / "both" (默认)
+    - window: "all" (默认) / "5y" / "3y" — 参考线统计窗口 (消除估值时代混合)
+    """
     from plotly.subplots import make_subplots
 
     close = get_series(repo, code, "quotes", "close", start, end, "D")
@@ -33,18 +55,30 @@ def pe_valuation(
         go.Scatter(x=pe.index, y=pe.values, name="PE(静)", mode="lines", line=dict(dash="dot")),
         secondary_y=True,
     )
+
+    # 统计窗口: 参考线只用近 N 年数据计算 (图中曲线仍按显示范围)
+    window = config.get("window", "all")
     valid = pe_ttm.dropna()
+    if window in ("3y", "5y") and not valid.empty:
+        cutoff = valid.index.max() - pd.DateOffset(years=int(window[0]))
+        valid = valid[valid.index >= cutoff]
+
+    bands = config.get("bands", "both")
     if not valid.empty:
-        for q, color in [(0.25, "green"), (0.5, "orange"), (0.75, "red")]:
-            level = float(valid.quantile(q))
-            fig.add_hline(
-                y=level, line_dash="dash", line_color=color, opacity=0.5,
-                annotation_text=f"{int(q * 100)}分位 {level:.1f}",
-                annotation_position="right",
-                row=1, col=1,
-            )
+        if bands in ("quantile", "both"):
+            for q, color in [(0.25, "green"), (0.5, "orange"), (0.75, "red")]:
+                level = float(valid.quantile(q))
+                _pe_hline(fig, level, color, "dash", f"{int(q * 100)}分位 {level:.1f}")
+        if bands in ("sigma", "both"):
+            mu, sd = float(valid.mean()), float(valid.std())
+            _pe_hline(fig, mu, "gray", "dot", f"均值 {mu:.1f}")
+            _pe_hline(fig, mu + sd, "red", "dashdot", f"+1σ {mu + sd:.1f} (高估)")
+            _pe_hline(fig, mu - sd, "green", "dashdot", f"-1σ {mu - sd:.1f} (低估)")
+
+    window_label = {"all": "全历史", "3y": "近3年", "5y": "近5年"}.get(window, "全历史")
+    bands_label = {"quantile": "分位带", "sigma": "均值±1σ", "both": "分位带+均值±1σ"}.get(bands, "分位带+均值±1σ")
     fig.update_layout(
-        title=config.get("title") or f"{code} PE估值分析",
+        title=config.get("title") or f"{code} PE估值分析 · {bands_label} · 统计窗口: {window_label}",
         template="plotly_white", hovermode="x unified", height=420,
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )

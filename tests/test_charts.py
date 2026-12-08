@@ -14,6 +14,21 @@ def test_seed_idempotent(stocked_repo):
     assert len(stocked_repo.preset_list()) == 8
 
 
+def test_seed_upgrades_outdated_builtin(stocked_repo):
+    """内置预设配置落后于代码定义时, init 自动升级."""
+    from bizlens.storage.models import ChartPreset
+    from sqlalchemy import select
+
+    seed_builtin_presets(stocked_repo)
+    # 模拟旧版 PE 预设 (无 bands/window 字段)
+    with stocked_repo._session_factory() as s, s.begin():
+        p = s.scalar(select(ChartPreset).where(ChartPreset.name == "PE估值分析"))
+        p.config = '{"module": "pe_valuation", "range": "all"}'
+    assert seed_builtin_presets(stocked_repo) == 0  # 无新增
+    cfg = stocked_repo.preset_get("PE估值分析")["config"]
+    assert cfg["bands"] == "both" and cfg["window"] == "all"  # 已升级
+
+
 def test_preset1_price_vs_revenue(stocked_repo):
     """验收: 近8年周五收盘价 + 营收 双轴渲染."""
     seed_builtin_presets(stocked_repo)
@@ -97,9 +112,49 @@ def test_invalid_config(stocked_repo):
         build_figure(stocked_repo, "600900", {"module": "nope"})
 
 
-def test_pe_valuation_quantile_lines(stocked_repo):
+def test_pe_valuation_bands_configurable(stocked_repo):
+    """估值线口径可选: quantile / sigma / both; 参考线必须画在右轴 y2."""
+    # both (默认): 3 分位 + 均值±1σ 共 6 条
     fig = build_figure(stocked_repo, "600900", {"module": "pe_valuation", "range": "all"})
-    assert len(fig.layout.shapes) == 3  # 25/50/75 分位线
+    assert len(fig.layout.shapes) == 6
+    assert all(sh.yref == "y2" for sh in fig.layout.shapes)  # 右轴 (PE), 非左轴收盘价
+    labels = [a.text for a in fig.layout.annotations]
+    assert any("均值" in t for t in labels)
+    assert any("+1σ" in t and "高估" in t for t in labels)
+    assert any("-1σ" in t and "低估" in t for t in labels)
+    assert any("25分位" in t for t in labels)
+
+    # 仅分位: 3 条
+    fig_q = build_figure(stocked_repo, "600900", {"module": "pe_valuation", "bands": "quantile"})
+    assert len(fig_q.layout.shapes) == 3
+    assert not any("均值" in a.text for a in fig_q.layout.annotations)
+
+    # 仅 sigma: 3 条, 数值 = mean ± std
+    fig_s = build_figure(stocked_repo, "600900", {"module": "pe_valuation", "bands": "sigma"})
+    assert len(fig_s.layout.shapes) == 3
+    import pandas as pd
+
+    from bizlens.series.access import get_series
+
+    pe = get_series(stocked_repo, "600900", "quotes", "pe_ttm", freq="D").dropna()
+    levels = sorted(sh.y0 for sh in fig_s.layout.shapes)
+    assert levels[0] == pytest.approx(pe.mean() - pe.std())
+    assert levels[1] == pytest.approx(pe.mean())
+    assert levels[2] == pytest.approx(pe.mean() + pe.std())
+
+
+def test_pe_valuation_window(stocked_repo):
+    """统计窗口: 近3年参考线只用窗口内数据 (假数据 2024 年, 窗口裁剪后为空则不画线)."""
+    import pandas as pd
+
+    from bizlens.series.access import get_series
+
+    pe = get_series(stocked_repo, "600900", "quotes", "pe_ttm", freq="D").dropna()
+    # 窗口以序列末端为锚: 数据止于 2024-03, 近3年窗口覆盖全部假数据 → 与全历史一致
+    fig = build_figure(stocked_repo, "600900", {"module": "pe_valuation", "bands": "sigma", "window": "3y"})
+    levels = sorted(sh.y0 for sh in fig.layout.shapes)
+    assert levels[1] == pytest.approx(pe.mean())
+    assert "统计窗口: 近3年" in fig.layout.title.text
 
 
 def test_segments_stacked(stocked_repo):
