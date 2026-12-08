@@ -1,0 +1,119 @@
+"""ORM 模型定义 (SQLAlchemy 2.x, 仅 SQLite 方言).
+
+窄表设计: 财报到科目粒度, 适应不同报表科目差异.
+所有数据自包含于单文件库中, 随 .db 文件迁移 (FR-04).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def _utcnow() -> datetime:
+    return datetime.utcnow()
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Stock(Base):
+    """股票基本信息."""
+
+    __tablename__ = "stocks"
+
+    code: Mapped[str] = mapped_column(String(10), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    industry: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class Watchlist(Base):
+    """关注清单 (CLI/UI 共享)."""
+
+    __tablename__ = "watchlist"
+
+    code: Mapped[str] = mapped_column(String(10), primary_key=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class FinancialItem(Base):
+    """财报科目 (窄表): (代码, 报告期, 报表类型, 科目) 唯一."""
+
+    __tablename__ = "financial_items"
+    __table_args__ = (
+        UniqueConstraint("code", "period", "statement_type", "item_name", name="uq_financial_item"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(10), index=True)
+    period: Mapped[str] = mapped_column(String(10))  # ISO 日期, 如 2024-12-31
+    statement_type: Mapped[str] = mapped_column(String(20))  # balance / income / cashflow
+    item_name: Mapped[str] = mapped_column(String(128))
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="akshare")  # akshare / manual
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class MarketQuote(Base):
+    """日线行情与估值: (代码, 交易日) 唯一."""
+
+    __tablename__ = "market_quotes"
+    __table_args__ = (UniqueConstraint("code", "trade_date", name="uq_market_quote"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(10), index=True)
+    trade_date: Mapped[str] = mapped_column(String(10))
+    close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pe: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pe_ttm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dv_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_mv: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="akshare")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class BusinessSegment(Base):
+    """主营构成: (代码, 报告期, 分类类型, 构成名) 唯一."""
+
+    __tablename__ = "business_segments"
+    __table_args__ = (
+        UniqueConstraint("code", "period", "classify_type", "segment_name", name="uq_business_segment"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(10), index=True)
+    period: Mapped[str] = mapped_column(String(10))
+    classify_type: Mapped[str] = mapped_column(String(32))  # 按行业 / 按产品 / 按地区
+    segment_name: Mapped[str] = mapped_column(String(128))
+    revenue: Mapped[float | None] = mapped_column(Float, nullable=True)
+    revenue_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)  # 0~1 小数
+    source: Mapped[str] = mapped_column(String(16), default="akshare")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class FetchLog(Base):
+    """同步/导入记录."""
+
+    __tablename__ = "fetch_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(10), index=True)
+    data_type: Mapped[str] = mapped_column(String(20))  # financial / quotes / segments
+    source: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(10))  # success / failed
+    rows_added: Mapped[int] = mapped_column(Integer, default=0)
+    rows_updated: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

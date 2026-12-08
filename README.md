@@ -1,15 +1,65 @@
 # BizLens
 
-> 业务透镜 · 上市公司业务分析工具
+> 业务透镜 · A 股上市公司财报与业务分析工具
 
-## 状态
-
-需求规划已定稿，按 M1 → M4 里程碑实施。
+抓取公开数据 → 本地 SQLite 增量存储 → 指标/业务分析 → 交互式图表。
+**CLI 管数据，UI 做分析**（UI 于 M3 交付）。
 
 📄 **[项目需求规划 v1.1](docs/REQUIREMENTS.md)**（含 UI 设计稿）
 
-旧版代码已清空，保留在 git 历史中（重构前最后版本：`37f03ce`），如需回溯：
+## 快速开始
 
 ```bash
-git checkout 37f03ce -- .
+# 环境: Python 3.10+
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"        # Windows: .venv\Scripts\pip
+
+# 三条命令落库
+.venv/bin/bizlens init                   # 一键建库 (data/bizlens.db)
+.venv/bin/bizlens add 600900 000651      # 添加关注公司
+.venv/bin/bizlens sync                   # 增量抓取: 财报/行情估值/主营构成
 ```
+
+## CLI 命令
+
+| 命令 | 功能 |
+|------|------|
+| `bizlens init` | 一键建库 + 迁移到最新 schema |
+| `bizlens status` | 检视数据库：版本、数据量、覆盖区间、最近同步记录 |
+| `bizlens add / remove / list` | 关注清单管理 |
+| `bizlens fetch 600900 [--type financial\|quotes\|segments]` | 抓取指定公司/类型 |
+| `bizlens sync [--code 600900]` | 增量更新（默认清单全部，重复运行只追加/修正） |
+| `bizlens ui` | 启动 Streamlit（M3 交付） |
+
+## 换机器 / 多机开发
+
+- **代码与文档**走 git；**数据库文件不入 git**（`data/` 已 gitignore）
+- 场景 A（重建）：新机器 clone → `pip install -e .` → `init` → `add` → `sync`
+- 场景 B（拷库）：直接复制 `data/bizlens.db` 到新机器数据目录即可使用；
+  schema 版本随库走，软件启动自动检测并迁移升级
+- 数据目录可配置：`config.toml` 的 `data_dir` 或环境变量 `BIZLENS_DATA_DIR`
+  （参考 `config.example.toml`）
+
+## 开发
+
+```bash
+.venv/bin/python -m pytest -q            # 单元测试 (不依赖网络)
+```
+
+架构分层：`core`（分析，M2）/ `sources`（akshare 适配器）/ `storage`（仓储+迁移）/
+`charts`（图表模块，M2）/ `cli` / `ui`（M3）。详见需求文档第 7 节。
+
+## 里程碑
+
+- [x] M1 数据底座（骨架/存储/抓取/CLI/增量更新/库可移植）
+- [ ] M2 分析+图表内核（指标计算、描述统计、自定义指标、图表注册表）
+- [ ] M3 Streamlit UI + MD 报告导出
+- [ ] M4 打磨（数据 export、文档、测试补齐）
+
+## 历史
+
+旧版代码保留在 git 历史 `37f03ce`（重构前最后版本），如需回溯：`git checkout 37f03ce -- .`
+
+---
+
+> **AI Declaration**: This document was generated with AI assistance.

@@ -1,0 +1,19 @@
+# BizLens 配置示例
+# 复制为 config.toml 后按需修改（config.toml 已被 gitignore）
+# 环境变量优先级高于本文件: BIZLENS_DATA_DIR / BIZLENS_CONFIG
+
+# 数据目录（SQLite 库文件存放处，机器间手动拷贝 bizlens.db 即可迁移）
+data_dir = "data"
+
+# 抓取限速：每次 akshare 调用间隔秒数
+fetch_interval = 0.5
+
+# 单次抓取重试次数
+fetch_retries = 2
+
+[ui]
+port = 8501
+
+# 自定义指标表达式（FR-12 方式b，M2 实现）
+# [metrics]
+# my_margin = "net_profit / revenue"
