@@ -12,12 +12,6 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def cli_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("BIZLENS_DATA_DIR", str(tmp_path / "data"))
-    return tmp_path
-
-
-@pytest.fixture
 def mock_source(monkeypatch):
     source = FakeSource()
     monkeypatch.setattr("bizlens.cli.main.get_source", lambda settings: source)

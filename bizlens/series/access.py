@@ -1,0 +1,204 @@
+"""get_series: 预定义图表/自由叠图/模板引擎/统计卡片共用的取数接口 (FR-14).
+
+频率语义:
+- D:    日频 (行情原生)
+- W-FRI: 周频, 取该周最后一个交易日 (周五逢节假日自动顺延处理)
+- M/ME: 月频, 取该月最后交易日
+- Q/QE: 季频 (财报原生)
+- 季频 → 日/周/月: 按报告期阶梯展开 (ffill), 便于与日频行情叠图
+- 重采样后去除 NaN (整周休市无数据点属正常)
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+from sqlalchemy import select
+
+from bizlens.storage.models import BusinessSegment, FinancialItem, MarketQuote
+from bizlens.storage.repository import Repository
+
+QUOTE_FIELDS = ("close", "pe", "pe_ttm", "pb", "dv_ratio", "total_mv")
+
+_FREQ_ALIASES = {"D": "D", "W": "W-FRI", "W-FRI": "W-FRI", "M": "ME", "ME": "ME", "Q": "QE", "QE": "QE"}
+_RESAMPLE_RULE = {"W-FRI": "W-FRI", "ME": "ME", "QE": "QE"}
+
+
+def resolve_range(
+    range_str: str = "all",
+    start: str | pd.Timestamp | None = None,
+    end: str | pd.Timestamp | None = None,
+) -> tuple[pd.Timestamp | None, pd.Timestamp | None]:
+    """显式 start/end 优先; 否则解析 '8y'/'5y'/'3y'/'all' 滚动窗口."""
+    if start is not None or end is not None:
+        return (
+            pd.Timestamp(start) if start is not None else None,
+            pd.Timestamp(end) if end is not None else None,
+        )
+    if range_str in ("all", "", None):
+        return (None, None)
+    if range_str.endswith("y") and range_str[:-1].isdigit():
+        end_ts = pd.Timestamp.today().normalize()
+        return (end_ts - pd.DateOffset(years=int(range_str[:-1])), end_ts)
+    raise ValueError(f"无法识别的范围: {range_str}")
+
+
+def financial_series(repo: Repository, code: str, statement: str, item: str) -> pd.Series:
+    """财报单科目季频序列 (metrics/图表共用)."""
+    with repo._session_factory() as s:
+        rows = s.execute(
+            select(FinancialItem.period, FinancialItem.value)
+            .where(
+                FinancialItem.code == code,
+                FinancialItem.statement_type == statement,
+                FinancialItem.item_name == item,
+            )
+            .order_by(FinancialItem.period)
+        ).all()
+    if not rows:
+        return pd.Series(dtype=float, name=f"{statement}.{item}")
+    idx = pd.to_datetime([r[0] for r in rows])
+    return pd.Series([r[1] for r in rows], index=idx, name=f"{statement}.{item}", dtype=float)
+
+
+def _quotes_series(repo: Repository, code: str, field: str) -> pd.Series:
+    if field not in QUOTE_FIELDS:
+        raise ValueError(f"未知行情字段: {field}, 可选: {QUOTE_FIELDS}")
+    with repo._session_factory() as s:
+        rows = s.execute(
+            select(MarketQuote.trade_date, getattr(MarketQuote, field))
+            .where(MarketQuote.code == code)
+            .order_by(MarketQuote.trade_date)
+        ).all()
+    idx = pd.to_datetime([r[0] for r in rows])
+    return pd.Series([r[1] for r in rows], index=idx, name=field, dtype=float)
+
+
+def _financial_series_by_name(repo: Repository, code: str, name: str) -> pd.Series:
+    """name 支持 'income.OPERATE_INCOME' 或裸科目名 (跨表唯一时)."""
+    if "." in name:
+        statement, item = name.split(".", 1)
+        return financial_series(repo, code, statement, item)
+    with repo._session_factory() as s:
+        statements = list(
+            s.scalars(
+                select(FinancialItem.statement_type)
+                .where(FinancialItem.code == code, FinancialItem.item_name == name)
+                .distinct()
+            )
+        )
+    if not statements:
+        raise ValueError(f"科目不存在: {name}")
+    if len(statements) > 1:
+        raise ValueError(f"科目 '{name}' 存在于多张报表 {statements}, 请用 '报表.科目' 格式")
+    return financial_series(repo, code, statements[0], name)
+
+
+def _segment_series(repo: Repository, code: str, name: str) -> pd.Series:
+    """name 格式 '分类类型:构成名', 如 '按产品分类:水电'; 返回营收季频序列."""
+    if ":" not in name:
+        raise ValueError(f"主营构成序列需 '分类类型:构成名' 格式: {name}")
+    classify, segment = name.split(":", 1)
+    with repo._session_factory() as s:
+        rows = s.execute(
+            select(BusinessSegment.period, BusinessSegment.revenue)
+            .where(
+                BusinessSegment.code == code,
+                BusinessSegment.classify_type == classify,
+                BusinessSegment.segment_name == segment,
+            )
+            .order_by(BusinessSegment.period)
+        ).all()
+    idx = pd.to_datetime([r[0] for r in rows])
+    return pd.Series([r[1] for r in rows], index=idx, name=name, dtype=float)
+
+
+def _resample(s: pd.Series, native: str, freq: str) -> pd.Series:
+    target = _FREQ_ALIASES.get(freq)
+    if target is None:
+        raise ValueError(f"未知频率: {freq}, 可选: {list(_FREQ_ALIASES)}")
+    if s.empty:
+        return s
+    s = s.sort_index()
+    if native == "D":
+        if target == "D":
+            return s.dropna()
+        return s.resample(_RESAMPLE_RULE[target]).last().dropna()
+    # native == "Q": 季频
+    if target == "QE":
+        return s.dropna()
+    daily = s.resample("D").ffill()  # 阶梯展开
+    if target == "D":
+        return daily.dropna()
+    return daily.resample(_RESAMPLE_RULE[target]).last().dropna()
+
+
+def get_series(
+    repo: Repository,
+    code: str,
+    category: str,
+    name: str,
+    start: str | pd.Timestamp | None = None,
+    end: str | pd.Timestamp | None = None,
+    freq: str = "D",
+) -> pd.Series:
+    """统一取数: category = quotes / financial / metric / segment."""
+    if category == "quotes":
+        s, native = _quotes_series(repo, code, name), "D"
+    elif category == "financial":
+        s, native = _financial_series_by_name(repo, code, name), "Q"
+    elif category == "metric":
+        from bizlens.metrics import compute_series  # 延迟导入避免循环
+
+        s, native = compute_series(repo, code, name), "Q"
+    elif category == "segment":
+        s, native = _segment_series(repo, code, name), "Q"
+    else:
+        raise ValueError(f"未知数据类别: {category}")
+
+    s = _resample(s, native, freq)
+    target = _FREQ_ALIASES.get(freq)
+    if native == "Q" and target == "QE" and not s.empty:
+        # 季频点过滤: 报告期代表整个季度, 与窗口相交即保留
+        # (窗口止于季中时, 该季营收柱不应消失)
+        period_starts = s.index - pd.DateOffset(months=3) + pd.Timedelta(days=1)
+        mask = pd.Series(True, index=s.index)
+        if start is not None:
+            mask &= s.index >= pd.Timestamp(start)
+        if end is not None:
+            mask &= period_starts <= pd.Timestamp(end)
+        return s[mask]
+    if start is not None:
+        s = s[s.index >= pd.Timestamp(start)]
+    if end is not None:
+        s = s[s.index <= pd.Timestamp(end)]
+    return s
+
+
+def list_series(repo: Repository, code: str) -> dict[str, list[str]]:
+    """序列目录 (UI 选择器用): 类别 → 可选序列名."""
+    from bizlens.metrics import list_metrics
+
+    with repo._session_factory() as s:
+        fin = [
+            f"{r[0]}.{r[1]}"
+            for r in s.execute(
+                select(FinancialItem.statement_type, FinancialItem.item_name)
+                .where(FinancialItem.code == code)
+                .distinct()
+                .order_by(FinancialItem.statement_type, FinancialItem.item_name)
+            ).all()
+        ]
+        seg = [
+            f"{r[0]}:{r[1]}"
+            for r in s.execute(
+                select(BusinessSegment.classify_type, BusinessSegment.segment_name)
+                .where(BusinessSegment.code == code)
+                .distinct()
+            ).all()
+        ]
+    return {
+        "quotes": list(QUOTE_FIELDS),
+        "financial": fin,
+        "metric": [m.name for m in list_metrics()],
+        "segment": seg,
+    }

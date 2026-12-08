@@ -103,6 +103,26 @@ class BusinessSegment(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class ChartPreset(Base):
+    """图表模板 / 工作台布局 (FR-16, 公司无关, 随 .db 迁移).
+
+    type: chart (单图模板) / workspace (四图工作台布局)
+    config: JSON 字符串
+    builtin: 内置预设标记, 不可删除
+    """
+
+    __tablename__ = "chart_presets"
+    __table_args__ = (UniqueConstraint("name", "type", name="uq_chart_preset"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128))
+    type: Mapped[str] = mapped_column(String(16), default="chart")
+    config: Mapped[str] = mapped_column(Text)
+    builtin: Mapped[bool] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class FetchLog(Base):
     """同步/导入记录."""
 

@@ -5,6 +5,7 @@ upsert 语义 (FR-03): 唯一键存在则覆盖更新, 不存在则追加.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from bizlens.storage.models import (
     Base,
     BusinessSegment,
+    ChartPreset,
     FetchLog,
     FinancialItem,
     MarketQuote,
@@ -121,6 +123,68 @@ class Repository:
         return (added, matched)
 
     # ------------------------------------------------------------------
+    # 图表模板 / 工作台布局 (FR-16)
+    # ------------------------------------------------------------------
+    def preset_save(
+        self, name: str, config: dict, type_: str = "chart", builtin: bool = False
+    ) -> None:
+        """保存模板 (同名同类型覆盖). builtin 模板不可被用户覆盖."""
+        with self._session_factory() as s, s.begin():
+            existing = s.scalar(
+                select(ChartPreset).where(ChartPreset.name == name, ChartPreset.type == type_)
+            )
+            if existing is not None:
+                if existing.builtin and not builtin:
+                    raise ValueError(f"内置预设 '{name}' 不可覆盖, 请另存为新名称")
+                existing.config = json.dumps(config, ensure_ascii=False)
+                existing.updated_at = datetime.utcnow()
+            else:
+                s.add(
+                    ChartPreset(
+                        name=name,
+                        type=type_,
+                        config=json.dumps(config, ensure_ascii=False),
+                        builtin=int(builtin),
+                    )
+                )
+
+    def preset_get(self, name: str, type_: str = "chart") -> dict | None:
+        with self._session_factory() as s:
+            p = s.scalar(
+                select(ChartPreset).where(ChartPreset.name == name, ChartPreset.type == type_)
+            )
+            if p is None:
+                return None
+            return {
+                "name": p.name,
+                "type": p.type,
+                "config": json.loads(p.config),
+                "builtin": bool(p.builtin),
+            }
+
+    def preset_list(self, type_: str | None = None) -> list[dict]:
+        with self._session_factory() as s:
+            stmt = select(ChartPreset).order_by(ChartPreset.builtin.desc(), ChartPreset.id)
+            if type_ is not None:
+                stmt = stmt.where(ChartPreset.type == type_)
+            return [
+                {"name": p.name, "type": p.type, "config": json.loads(p.config), "builtin": bool(p.builtin)}
+                for p in s.scalars(stmt)
+            ]
+
+    def preset_delete(self, name: str, type_: str = "chart") -> bool:
+        with self._session_factory() as s, s.begin():
+            p = s.scalar(
+                select(ChartPreset).where(ChartPreset.name == name, ChartPreset.type == type_)
+            )
+            if p is None:
+                return False
+            if p.builtin:
+                raise ValueError(f"内置预设 '{name}' 不可删除")
+            s.execute(delete(ChartPreset).where(ChartPreset.id == p.id))
+            return True
+
+    # ------------------------------------------------------------------
     # 同步日志
     # ------------------------------------------------------------------
     def fetch_log_record(
@@ -165,6 +229,7 @@ class Repository:
                     ("financial_items", FinancialItem),
                     ("market_quotes", MarketQuote),
                     ("business_segments", BusinessSegment),
+                    ("chart_presets", ChartPreset),
                     ("fetch_log", FetchLog),
                 ]
             }

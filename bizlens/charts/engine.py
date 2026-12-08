@@ -1,0 +1,109 @@
+"""模板引擎 (FR-14/16): JSON 配置 → plotly Figure.
+
+config 结构:
+{
+  "range": "8y" | "all",          # 滚动窗口, 显式 start/end 优先
+  "normalize": false,              # 归一化起点=100
+  "title": "可选标题",
+  "series": [
+    {"category": "quotes|financial|metric|segment",
+     "name": "close" | "income.OPERATE_INCOME" | "fcf" | "按产品分类:水电",
+     "freq": "D|W-FRI|M|Q", "axis": "left|right", "style": "line|bar|area",
+     "label": "可选图例名"}
+  ]
+}
+特殊图表走模块: {"module": "pe_valuation|segments_composition|multi_compare", ...}
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+from bizlens.series.access import get_series, resolve_range
+from bizlens.storage.repository import Repository
+
+_STYLE_LABEL = {"line": "线", "bar": "柱", "area": "面积"}
+
+
+def _normalize(s: pd.Series) -> pd.Series:
+    s = s.dropna()
+    if s.empty:
+        return s
+    base = s.iloc[0]
+    if base == 0:
+        return s
+    return s / base * 100.0
+
+
+def _trace(spec: dict, s: pd.Series) -> go.BaseTraceType:
+    label = spec.get("label") or spec["name"]
+    style = spec.get("style", "line")
+    if style == "bar":
+        return go.Bar(x=s.index, y=s.values, name=label)
+    if style == "area":
+        return go.Scatter(x=s.index, y=s.values, name=label, fill="tozeroy", mode="lines")
+    return go.Scatter(x=s.index, y=s.values, name=label, mode="lines")
+
+
+def build_figure(
+    repo: Repository,
+    code: str,
+    config: dict,
+    start: str | pd.Timestamp | None = None,
+    end: str | pd.Timestamp | None = None,
+    codes: list[str] | None = None,
+) -> go.Figure:
+    """按配置渲染一张图. codes 仅多公司对比模块使用."""
+    from bizlens.charts.modules import MODULE_BUILDERS
+
+    start_ts, end_ts = resolve_range(config.get("range", "all"), start, end)
+
+    if "module" in config:
+        builder = MODULE_BUILDERS.get(config["module"])
+        if builder is None:
+            raise ValueError(f"未知图表模块: {config['module']}")
+        return builder(repo, code, config, start_ts, end_ts, codes)
+
+    specs = config.get("series", [])
+    if not specs:
+        raise ValueError("配置缺少 series")
+
+    normalize = bool(config.get("normalize", False))
+    secondary = any(sp.get("axis") == "right" for sp in specs)
+    fig = make_subplots(specs=[[{"secondary_y": secondary}]])
+
+    left_labels: list[str] = []
+    right_labels: list[str] = []
+    for spec in specs:
+        s = get_series(
+            repo, code, spec["category"], spec["name"],
+            start_ts, end_ts, spec.get("freq", "D"),
+        )
+        if s.dropna().empty:
+            continue  # 无数据序列跳过, 不报错 (FR 交互规则 3)
+        if normalize:
+            s = _normalize(s)
+        is_right = spec.get("axis") == "right"
+        fig.add_trace(_trace(spec, s), row=1, col=1, secondary_y=is_right)
+        label = spec.get("label") or spec["name"]
+        (right_labels if is_right else left_labels).append(label)
+
+    fig.update_layout(
+        title=config.get("title") or f"{code} 组合分析",
+        template="plotly_white",
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+        height=420,
+        margin=dict(l=50, r=50, t=60, b=40),
+        barmode="group",
+    )
+    if normalize:
+        fig.update_yaxes(title_text="归一化 (起点=100)")
+    else:
+        if left_labels:
+            fig.update_yaxes(title_text="/".join(left_labels[:2]), secondary_y=False)
+        if right_labels:
+            fig.update_yaxes(title_text="/".join(right_labels[:2]), secondary_y=True)
+    return fig

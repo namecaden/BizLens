@@ -32,12 +32,17 @@ def _repo(settings: Settings) -> Repository:
 
 @app.command()
 def init() -> None:
-    """一键建库 + 迁移到最新 schema."""
+    """一键建库 + 迁移到最新 schema + 播种内置图表预设."""
     settings = load_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     upgrade_to_head(settings.db_url)
+    from bizlens.charts.presets import seed_builtin_presets
+
+    seeded = seed_builtin_presets(Repository(make_engine(settings.db_url)))
     typer.echo(f"✅ 数据库已就绪: {settings.db_path}")
     typer.echo(f"   schema 版本: {current_revision(settings.db_url)} (最新: {head_revision()})")
+    if seeded:
+        typer.echo(f"   内置图表预设: 新增 {seeded} 个")
 
 
 @app.command()
