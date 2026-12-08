@@ -5,6 +5,7 @@ CLI = 数据的搬运工 (FR-08), 不含分析类命令.
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 import typer
@@ -169,8 +170,26 @@ def sync(
 
 @app.command()
 def ui() -> None:
-    """启动 Streamlit UI (M3 交付)."""
-    typer.echo("UI 将在 M3 里程碑交付, 当前请使用 CLI 管理数据 (bizlens --help)")
+    """启动 Streamlit UI (数据管理 / 四图工作台 / 报告导出)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    settings = load_settings()
+    if not settings.db_path.exists():
+        typer.echo("⚠️ 数据库不存在, 先自动初始化…")
+        init()
+    app_path = Path(__file__).resolve().parent.parent / "ui" / "app.py"
+    env = dict(os.environ)
+    env["BIZLENS_DATA_DIR"] = str(settings.data_dir.resolve())
+    typer.echo(f"🚀 启动 UI: http://localhost:{settings.ui_port} (Ctrl+C 退出)")
+    raise typer.Exit(
+        subprocess.call(
+            [sys.executable, "-m", "streamlit", "run", str(app_path),
+             "--server.port", str(settings.ui_port), "--server.headless", "true"],
+            env=env,
+        )
+    )
 
 
 def main() -> None:

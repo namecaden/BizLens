@@ -1,0 +1,97 @@
+"""UI 公共层: 仓储获取 / 库状态 / 指标初始化 / 范围解析."""
+
+from __future__ import annotations
+
+import pandas as pd
+import streamlit as st
+
+from bizlens.config import load_settings
+from bizlens.storage.db import make_engine
+from bizlens.storage.migrate import current_revision, ensure_schema, head_revision, upgrade_to_head
+from bizlens.storage.repository import Repository
+
+RANGE_OPTIONS = {"近8年": "8y", "近5年": "5y", "近3年": "3y", "全部": "all", "自定义": "custom"}
+
+
+@st.cache_resource
+def _cached_engine(db_url: str):
+    return make_engine(db_url)
+
+
+def get_repo() -> Repository:
+    settings = load_settings()
+    return Repository(_cached_engine(settings.db_url))
+
+
+def setup_metrics() -> None:
+    """FR-12: 加载自定义指标 (custom/ 目录 + config 表达式), 幂等."""
+    from bizlens.metrics import load_custom_metrics, register_expression_metrics
+
+    load_custom_metrics()
+    settings = load_settings()
+    if settings.metric_expressions:
+        register_expression_metrics(settings.metric_expressions)
+
+
+def init_db() -> int:
+    """一键建库 + 迁移 + 播种内置预设, 返回新增预设数."""
+    from bizlens.charts.presets import seed_builtin_presets
+
+    settings = load_settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    upgrade_to_head(settings.db_url)
+    return seed_builtin_presets(Repository(make_engine(settings.db_url)))
+
+
+def db_ready() -> bool:
+    return load_settings().db_path.exists()
+
+
+def sidebar_status() -> None:
+    """侧边栏底部常驻数据库状态灯."""
+    st.divider()
+    if not db_ready():
+        st.warning("⚠️ 未初始化")
+        if st.button("去初始化", key="sidebar_init"):
+            n = init_db()
+            st.success(f"已建库, 内置预设 {n} 个")
+            st.rerun()
+        return
+    settings = load_settings()
+    ensure_schema(settings.db_url)
+    repo = get_repo()
+    summary = repo.summary()
+    rev = current_revision(settings.db_url)
+    ok = "✅" if rev == head_revision() else "⚠️"
+    st.caption(f"库状态: {ok} schema v{rev}")
+    st.caption(f"{summary['counts']['watchlist']} 家公司 · {settings.db_path}")
+
+
+def resolve_ui_range(range_label: str, custom_start=None, custom_end=None):
+    """UI 范围选择 → (start, end)."""
+    from bizlens.series.access import resolve_range
+
+    key = RANGE_OPTIONS.get(range_label, "all")
+    if key == "custom":
+        return (
+            pd.Timestamp(custom_start) if custom_start else None,
+            pd.Timestamp(custom_end) if custom_end else None,
+        )
+    return resolve_range(key)
+
+
+def company_options(repo: Repository) -> dict[str, str]:
+    """code → 显示名."""
+    opts = {}
+    for code in repo.watchlist_list():
+        stock = repo.stock_get(code)
+        opts[code] = f"{code} {stock.name}" if stock and stock.name else code
+    return opts
+
+
+def company_has_data(repo: Repository, code: str) -> bool:
+    summary = repo.summary()
+    cov = next((c for c in summary["companies"] if c["code"] == code), None)
+    if cov is None:
+        return False
+    return bool(cov["financial_coverage"][1] or cov["quotes_coverage"][1])

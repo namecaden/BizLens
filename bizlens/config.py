@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 try:
@@ -22,6 +22,7 @@ class Settings:
     fetch_interval: float = 0.5
     fetch_retries: int = 2
     ui_port: int = 8501
+    metric_expressions: dict[str, str] = field(default_factory=dict)
 
     @property
     def db_path(self) -> Path:
@@ -55,6 +56,8 @@ def load_settings(config_file: str | Path | None = None) -> Settings:
             settings.fetch_retries = int(data["fetch_retries"])
         if "ui" in data and "port" in data["ui"]:
             settings.ui_port = int(data["ui"]["port"])
+        if "metrics" in data:
+            settings.metric_expressions = {str(k): str(v) for k, v in data["metrics"].items()}
 
     if os.environ.get("BIZLENS_DATA_DIR"):
         settings.data_dir = Path(os.environ["BIZLENS_DATA_DIR"])

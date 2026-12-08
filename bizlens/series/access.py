@@ -156,6 +156,8 @@ def get_series(
         raise ValueError(f"未知数据类别: {category}")
 
     s = _resample(s, native, freq)
+    if s.empty:
+        return s
     target = _FREQ_ALIASES.get(freq)
     if native == "Q" and target == "QE" and not s.empty:
         # 季频点过滤: 报告期代表整个季度, 与窗口相交即保留

@@ -1,0 +1,129 @@
+"""UI 冒烟测试 (streamlit AppTest): 三页面可运行 / 初始化 / 工作台渲染 / 报告生成."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from bizlens.storage.db import make_engine
+from bizlens.storage.repository import Repository
+
+APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
+
+
+@pytest.fixture
+def ui_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIZLENS_DATA_DIR", str(tmp_path / "data"))
+    return tmp_path
+
+
+def _seed_file_db(ui_env):
+    from bizlens.ui.common import init_db
+
+    init_db()
+    from bizlens.config import load_settings
+
+    repo = Repository(make_engine(load_settings().db_url))
+    repo.stock_upsert("600900", name="长江电力")
+    repo.watchlist_add("600900")
+    repo.upsert_quotes("600900", [
+        {"trade_date": "2024-01-02", "close": 20.0, "pe_ttm": 15.0, "total_mv": 5e11},
+        {"trade_date": "2024-01-05", "close": 21.0, "pe_ttm": 15.5, "total_mv": 5.1e11},
+    ])
+    repo.upsert_financial_items("600900", [
+        {"period": "2023-12-31", "statement_type": "income", "item_name": "OPERATE_INCOME", "value": 100.0},
+        {"period": "2024-03-31", "statement_type": "income", "item_name": "OPERATE_INCOME", "value": 110.0},
+    ])
+    return repo
+
+
+def test_app_uninitialized_and_init(ui_env):
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    assert at.sidebar.warning  # 未初始化提示
+    at.sidebar.button(key="sidebar_init").click().run()
+    assert not at.exception
+    from bizlens.config import load_settings
+
+    assert load_settings().db_path.exists()
+
+
+def test_data_page(ui_env):
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    assert at.title[0].value == "📦 数据管理"
+    assert len(at.metric) == 4
+
+
+def test_workspace_with_preset_slot(ui_env):
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": "市场表现", "config": {
+            "range": "all",
+            "series": [
+                {"category": "quotes", "name": "close", "freq": "D", "axis": "left", "style": "line"},
+                {"category": "quotes", "name": "total_mv", "freq": "D", "axis": "right", "style": "line"},
+            ],
+        }},
+        None, None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    # 槽位1有图, 其余为空位选择器
+    assert at.session_state["ws_slots"][0]["preset"] == "市场表现"
+
+
+def test_workspace_free_overlay_panel(ui_env):
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": None, "config": {"range": "all", "normalize": False, "series": []}},
+        None, None, None,
+    ]
+    at.session_state["ws_edit_0"] = True
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    # 勾选收盘价序列 → 配置即时更新 (勾选即渲染)
+    at.multiselect(key="ws_0_sel_quotes").set_value(["close"]).run()
+    assert not at.exception
+    series = at.session_state["ws_slots"][0]["config"]["series"]
+    assert any(sp["name"] == "close" for sp in series)
+
+
+def test_workspace_save_and_restore_layout(ui_env):
+    repo = _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": "市场表现", "config": {"range": "all", "series": [
+            {"category": "quotes", "name": "close", "freq": "D"}]}},
+        None, None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    at.text_input(key="ws_save_name").set_value("测试布局").run()
+    # 保存工作台按钮 (无 key, 按标签定位)
+    save_btn = next(b for b in at.button if b.label == "💾 保存工作台")
+    save_btn.click().run()
+    assert not at.exception
+    assert repo.preset_get("测试布局", type_="workspace") is not None
+
+
+def test_report_page_generate(ui_env):
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    at.sidebar.radio[0].set_value("📄 报告导出").run()
+    assert not at.exception
+    gen = next(b for b in at.button if b.label == "生成报告")
+    gen.click().run()
+    assert not at.exception
+    assert at.session_state.get("rp_result") is not None
+    md = at.session_state["rp_result"][0]
+    assert "长江电力" in md and "## 2. 关键财务指标" in md

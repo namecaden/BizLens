@@ -3,7 +3,7 @@
 > 业务透镜 · A 股上市公司财报与业务分析工具
 
 抓取公开数据 → 本地 SQLite 增量存储 → 指标/业务分析 → 交互式图表。
-**CLI 管数据，UI 做分析**（UI 于 M3 交付）。
+**CLI 管数据，UI 做分析**（UI 已交付：四图工作台 · 自由叠图 · 模板库 · 报告导出）。
 
 📄 **[项目需求规划 v1.2](docs/REQUIREMENTS.md)**（含 UI 设计稿 · 自由叠图 · 四图工作台 · 模板库）
 
@@ -12,13 +12,26 @@
 ```bash
 # 环境: Python 3.10+
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"        # Windows: .venv\Scripts\pip
+.venv/bin/pip install -e ".[dev,ui]"     # Windows: .venv\Scripts\pip
 
 # 三条命令落库
-.venv/bin/bizlens init                   # 一键建库 (data/bizlens.db)
+.venv/bin/bizlens init                   # 一键建库 (data/bizlens.db) + 8 个内置图表预设
 .venv/bin/bizlens add 600900 000651      # 添加关注公司
 .venv/bin/bizlens sync                   # 增量抓取: 财报/行情估值/主营构成
+
+# 启动分析 UI (浏览器打开 http://localhost:8501)
+.venv/bin/bizlens ui
 ```
+
+## UI 使用（分析工作台）
+
+1. **数据管理页**：库状态卡片 / 关注清单增删 / 一键同步 / CSV·Excel·JSON 导入（来源标记 manual）/ 同步历史
+2. **分析工作台**：2×2 最多 4 张图同屏；顶部切换公司/范围 → 四图联动重渲染（一键换公司）
+   - 空槽位选内置模板（8 个）或「自由叠图」
+   - 自由叠图：按类别勾选任意序列（行情/财务科目/计算指标/主营构成），每序列独立设频率（日/周周五/月/季）、左右轴、线柱样式；支持归一化（起点=100）；勾选即渲染
+   - 满意的组合「保存为模板」→ 任何公司一键套用；整个工作台布局可命名保存/恢复（随 .db 迁移）
+   - 每张图附描述统计（最大/最小/均值/当前/历史分位）
+3. **报告导出页**：单公司 Markdown 分析报告 + 关联交互图表 HTML，一键下载
 
 ## CLI 命令
 
@@ -29,7 +42,7 @@ python3 -m venv .venv
 | `bizlens add / remove / list` | 关注清单管理 |
 | `bizlens fetch 600900 [--type financial\|quotes\|segments]` | 抓取指定公司/类型 |
 | `bizlens sync [--code 600900]` | 增量更新（默认清单全部，重复运行只追加/修正） |
-| `bizlens ui` | 启动 Streamlit（M3 交付） |
+| `bizlens ui` | 启动 Streamlit UI（数据管理 / 四图工作台 / 报告导出） |
 
 ## 换机器 / 多机开发
 
@@ -46,14 +59,15 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q            # 单元测试 (不依赖网络)
 ```
 
-架构分层：`core`（分析，M2）/ `sources`（akshare 适配器）/ `storage`（仓储+迁移）/
-`charts`（图表模块，M2）/ `cli` / `ui`（M3）。详见需求文档第 7 节。
+架构分层：`core`（描述统计）/ `metrics`（指标注册表+自定义）/ `series`（统一取数+重采样）/
+`sources`（akshare 适配器）/ `storage`（仓储+迁移）/ `charts`（模板引擎+预设）/
+`importer`（文件导入）/ `report`（MD 报告）/ `cli` / `ui`（Streamlit 三页面）。详见需求文档第 7 节。
 
 ## 里程碑
 
 - [x] M1 数据底座（骨架/存储/抓取/CLI/增量更新/库可移植）
 - [x] M2 分析+图表内核（指标计算、描述统计、自定义指标、get_series 统一取数、图表/模板引擎、8 个内置预设）
-- [ ] M3 Streamlit UI（四图工作台、自由叠图、模板库、数据导入）+ MD 报告导出
+- [x] M3 Streamlit UI（四图工作台、自由叠图、模板库、数据导入）+ MD 报告导出
 - [ ] M4 打磨（数据 export、文档、测试补齐）
 
 ## 历史

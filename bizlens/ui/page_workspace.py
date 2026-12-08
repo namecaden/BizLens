@@ -1,0 +1,276 @@
+"""页面 2: 四图工作台 (FR-14/15/16).
+
+2×2 最多 4 张图; 全局公司/范围联动 (一键换公司);
+模板加载 / 自由叠图配置 / 保存模板 / 工作台布局保存与恢复.
+"""
+
+from __future__ import annotations
+
+import copy
+
+import pandas as pd
+import streamlit as st
+
+from bizlens.charts import build_figure
+from bizlens.core.statistics import describe
+from bizlens.series.access import get_series, list_series
+from bizlens.ui.common import (
+    RANGE_OPTIONS,
+    company_has_data,
+    company_options,
+    get_repo,
+    resolve_ui_range,
+    setup_metrics,
+)
+
+_FREQ_LABELS = {"D": "日", "W-FRI": "周(周五)", "M": "月", "Q": "季"}
+_AXIS_LABELS = {"left": "左轴", "right": "右轴"}
+_STYLE_LABELS = {"line": "线", "bar": "柱", "area": "面积"}
+_CATEGORY_LABELS = {"quotes": "行情估值", "financial": "财务科目", "metric": "计算指标", "segment": "主营构成"}
+_MAX_SLOTS = 4
+
+
+def _slots() -> list:
+    if "ws_slots" not in st.session_state:
+        st.session_state.ws_slots = [None] * _MAX_SLOTS
+    return st.session_state.ws_slots
+
+
+def _load_preset_into_slot(repo, i: int, name: str) -> None:
+    preset = repo.preset_get(name)
+    if preset is None:
+        st.error(f"模板不存在: {name}")
+        return
+    _slots()[i] = {"preset": name, "config": copy.deepcopy(preset["config"])}
+    st.session_state[f"ws_edit_{i}"] = False
+
+
+def _top_bar(repo) -> tuple[str, tuple]:
+    opts = company_options(repo)
+    if not opts:
+        st.info("关注清单为空 → 先到「数据管理」添加公司并同步")
+        st.stop()
+    c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
+    code = c1.selectbox("公司 (切换后四图联动)", list(opts), format_func=lambda c: opts[c], key="ws_code")
+    range_label = c2.selectbox("范围", list(RANGE_OPTIONS), key="ws_range")
+    custom_start = custom_end = None
+    if range_label == "自定义":
+        custom_start = c3.date_input("起", key="ws_start")
+        custom_end = c4.date_input("止", key="ws_end")
+    start, end = resolve_ui_range(range_label, custom_start, custom_end)
+
+    with st.expander("💾 工作台保存 / 恢复 · 模板库管理"):
+        _workspace_and_templates(repo)
+
+    if not company_has_data(repo, code):
+        st.warning(f"{opts[code]} 暂无数据 → 到「数据管理」页一键同步")
+    return code, (start, end)
+
+
+def _workspace_and_templates(repo) -> None:
+    tab_ws, tab_tpl = st.tabs(["工作台布局", "图表模板库"])
+    with tab_ws:
+        c1, c2 = st.columns([3, 1])
+        ws_name = c1.text_input("布局名称", placeholder="如 我的常用视图", key="ws_save_name")
+        if c2.button("💾 保存工作台", use_container_width=True) and ws_name.strip():
+            slots = [
+                {"preset": s["preset"], "config": s["config"]} if s else None
+                for s in _slots()
+            ]
+            repo.preset_save(ws_name.strip(), {"slots": slots}, type_="workspace")
+            st.success(f"工作台「{ws_name.strip()}」已保存 (随 .db 迁移)")
+        workspaces = repo.preset_list(type_="workspace")
+        if workspaces:
+            c1, c2 = st.columns([3, 1])
+            pick = c1.selectbox("恢复布局", [w["name"] for w in workspaces], key="ws_load_pick")
+            if c2.button("📂 恢复", use_container_width=True):
+                cfg = repo.preset_get(pick, type_="workspace")["config"]
+                loaded = cfg.get("slots", [])[:_MAX_SLOTS]
+                st.session_state.ws_slots = loaded + [None] * (_MAX_SLOTS - len(loaded))
+                st.rerun()
+    with tab_tpl:
+        presets = repo.preset_list(type_="chart")
+        rows = [{"模板": p["name"], "类型": "内置" if p["builtin"] else "用户"} for p in presets]
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        user_presets = [p["name"] for p in presets if not p["builtin"]]
+        if user_presets:
+            c1, c2, c3 = st.columns([2, 2, 1])
+            target = c1.selectbox("用户模板", user_presets, key="tpl_manage_pick")
+            new_name = c2.text_input("新名称 (重命名用)", key="tpl_rename")
+            if c3.button("重命名", use_container_width=True) and new_name.strip():
+                cfg = repo.preset_get(target)["config"]
+                try:
+                    repo.preset_save(new_name.strip(), cfg)
+                    repo.preset_delete(target)
+                    st.success("已重命名")
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+            if st.button("🗑 删除选中模板", key="tpl_del"):
+                try:
+                    repo.preset_delete(target)
+                    st.success(f"已删除 {target}")
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+        else:
+            st.caption("暂无用户模板; 在图表配置面板中「保存为模板」")
+
+
+def _empty_slot(repo, i: int) -> None:
+    st.markdown(f"##### 图 {i + 1}")
+    presets = repo.preset_list(type_="chart")
+    names = [p["name"] for p in presets]
+    pick = st.selectbox(
+        "添加图表", ["＋ 选择模板或自由叠图…"] + names + ["✏️ 自由叠图 (空白)"],
+        key=f"ws_add_{i}", label_visibility="collapsed",
+    )
+    if pick == "✏️ 自由叠图 (空白)":
+        _slots()[i] = {"preset": None, "config": {"range": "all", "normalize": False, "series": []}}
+        st.session_state[f"ws_edit_{i}"] = True
+        st.rerun()
+    elif pick in names:
+        _load_preset_into_slot(repo, i, pick)
+        st.rerun()
+    else:
+        st.caption("空位: 选一个模板, 或自由叠图")
+
+
+def _config_panel(repo, code: str, i: int, slot: dict) -> None:
+    """FR-14 叠图配置面板: 勾选即重绘 (每次 rerun 从控件组装配置)."""
+    catalog = list_series(repo, code)
+    config = slot["config"]
+    existing = {f"{sp['category']}:{sp['name']}": sp for sp in config.get("series", [])}
+    specs: list[dict] = []
+    for cat in ("quotes", "financial", "metric", "segment"):
+        current = [sp["name"] for sp in config.get("series", []) if sp["category"] == cat]
+        sel = st.multiselect(
+            _CATEGORY_LABELS[cat], catalog.get(cat, []), default=current,
+            key=f"ws_{i}_sel_{cat}",
+        )
+        for name in sel:
+            sid = f"{cat}:{name}"
+            old = existing.get(sid, {})
+            default_freq = old.get("freq", "D" if cat == "quotes" else "Q")
+            c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
+            c1.caption(name)
+            freq = c2.selectbox(
+                "频率", list(_FREQ_LABELS), index=list(_FREQ_LABELS).index(default_freq),
+                format_func=lambda f: _FREQ_LABELS[f],
+                key=f"ws_{i}_freq_{sid}", label_visibility="collapsed",
+            )
+            axis = c3.selectbox(
+                "轴", ["left", "right"], index=0 if old.get("axis", "left") == "left" else 1,
+                format_func=lambda a: _AXIS_LABELS[a],
+                key=f"ws_{i}_axis_{sid}", label_visibility="collapsed",
+            )
+            style = c4.selectbox(
+                "样式", ["line", "bar", "area"], index=["line", "bar", "area"].index(old.get("style", "line")),
+                format_func=lambda s: _STYLE_LABELS[s],
+                key=f"ws_{i}_style_{sid}", label_visibility="collapsed",
+            )
+            specs.append({"category": cat, "name": name, "freq": freq, "axis": axis, "style": style})
+
+    normalize = st.checkbox("归一化 (起点=100, 跨量纲对比)", value=bool(config.get("normalize", False)), key=f"ws_{i}_norm")
+    slot["config"] = {**config, "series": specs, "normalize": normalize}
+
+    c1, c2 = st.columns([3, 1])
+    tpl_name = c1.text_input("保存为模板 (公司无关, 任意公司可套用)", key=f"ws_{i}_tpl_name", label_visibility="collapsed", placeholder="模板名称…")
+    if c2.button("保存为模板", key=f"ws_{i}_tpl_save", use_container_width=True) and tpl_name.strip():
+        try:
+            repo.preset_save(tpl_name.strip(), slot["config"])
+            slot["preset"] = tpl_name.strip()
+            st.success(f"模板「{tpl_name.strip()}」已入库")
+        except ValueError as exc:
+            st.error(str(exc))
+
+
+def _stats_expander(repo, code: str, config: dict, start, end) -> None:
+    if "series" not in config:
+        return
+    with st.expander("📊 描述统计 (跟随所选序列)"):
+        rows = []
+        for sp in config["series"]:
+            try:
+                s = get_series(repo, code, sp["category"], sp["name"], start, end, sp.get("freq", "D"))
+                if s.dropna().empty:
+                    continue
+                st_ = describe(s)
+                rows.append({
+                    "序列": sp.get("label") or sp["name"],
+                    "最大": f"{st_.max:.2f} ({st_.max_date.date()})",
+                    "最小": f"{st_.min:.2f} ({st_.min_date.date()})",
+                    "均值": f"{st_.mean:.2f}",
+                    "当前": f"{st_.current:.2f}",
+                    "历史分位": f"{st_.percentile:.1f}%",
+                })
+            except ValueError:
+                continue
+        if rows:
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.caption("所选序列在当前范围内无数据")
+
+
+def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
+    config = slot["config"]
+    title = slot["preset"] or "自由叠图 (未命名)"
+    st.markdown(f"##### 图 {i + 1} · {title}")
+
+    is_module = "module" in config
+    editing = st.session_state.get(f"ws_edit_{i}", False)
+    if editing and not is_module:
+        with st.container(border=True):
+            _config_panel(repo, code, i, slot)
+
+    try:
+        fig = build_figure(repo, code, slot["config"], start, end)
+        if not fig.data:
+            st.info("当前范围内无可绘数据")
+        else:
+            st.plotly_chart(fig, use_container_width=True, key=f"ws_fig_{i}")
+    except ValueError as exc:
+        st.warning(f"无法渲染: {exc}")
+
+    _stats_expander(repo, code, slot["config"], start, end)
+
+    c1, c2, c3 = st.columns([1, 2, 1])
+    if not is_module:
+        if c1.button("✏️ 编辑配置" if not editing else "✅ 完成编辑", key=f"ws_edit_btn_{i}", use_container_width=True):
+            st.session_state[f"ws_edit_{i}"] = not editing
+            st.rerun()
+    else:
+        c1.caption("内置特殊图表")
+    presets = [p["name"] for p in repo.preset_list(type_="chart")]
+    current_idx = presets.index(slot["preset"]) + 1 if slot["preset"] in presets else 0
+    pick = c2.selectbox(
+        "换模板", ["(保持当前)"] + presets, index=current_idx,
+        key=f"ws_switch_{i}", label_visibility="collapsed",
+    )
+    if pick != "(保持当前)" and pick != slot["preset"]:
+        _load_preset_into_slot(repo, i, pick)
+        st.rerun()
+    if c3.button("× 关闭", key=f"ws_close_{i}", use_container_width=True):
+        _slots()[i] = None
+        st.session_state[f"ws_edit_{i}"] = False
+        st.rerun()
+
+
+def render() -> None:
+    st.title("📈 分析工作台")
+    setup_metrics()
+    repo = get_repo()
+    code, (start, end) = _top_bar(repo)
+
+    slots = _slots()
+    for row in range(2):
+        cols = st.columns(2)
+        for col in range(2):
+            i = row * 2 + col
+            with cols[col]:
+                with st.container(border=True):
+                    if slots[i] is None:
+                        _empty_slot(repo, i)
+                    else:
+                        _occupied_slot(repo, code, i, slots[i], start, end)
+    st.caption("最多同屏 4 张图; 模板与公司无关, 顶部切换公司即一键套用全部图表")
