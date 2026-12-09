@@ -252,8 +252,8 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         with st.container(border=True):
             _config_panel(repo, code, i, slot)
 
-    # PE 估值模块: 估值线口径 / 统计窗口 可选 (FR-16 配置化)
-    if config.get("module") == "pe_valuation":
+    # PE/PS 估值模块: 估值线口径 / 统计窗口 可选 (FR-16 配置化)
+    if config.get("module") in ("pe_valuation", "ps_valuation"):
         c1, c2 = st.columns(2)
         band_opts = {"both": "分位带 + 均值±1σ", "quantile": "仅分位带 (25/50/75)", "sigma": "仅均值±1σ"}
         cur_bands = config.get("bands", "both")

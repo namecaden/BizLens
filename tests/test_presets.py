@@ -65,5 +65,5 @@ def test_cli_init_seeds_presets(cli_env):
     assert result.exit_code == 0, result.output
     assert "内置图表预设" in result.output
     repo = Repository(make_engine(f"sqlite:///{cli_env / 'data' / 'bizlens.db'}"))
-    assert len(repo.preset_list()) == 8
+    assert len(repo.preset_list()) == 9
     repo.engine.dispose()

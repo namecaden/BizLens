@@ -134,6 +134,27 @@ def test_workspace_pe_bands_selector(ui_env):
     assert at.session_state["ws_slots"][0]["config"]["window"] == "5y"
 
 
+def test_workspace_ps_bands_selector(ui_env):
+    """PS 估值模块: 与 PE 相同的口径/窗口控件, 配置即时更新."""
+    repo = _seed_file_db(ui_env)
+    # PS(TTM) 首个可用日 = 2024-04-30 (2023 年报披露截止), 补充其后行情
+    repo.upsert_quotes("600900", [
+        {"trade_date": "2024-04-30", "close": 22.0, "total_mv": 5.2e11},
+        {"trade_date": "2024-05-06", "close": 22.5, "total_mv": 5.3e11},
+    ])
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": "市销率估值分析", "config": {"module": "ps_valuation", "range": "all", "bands": "both", "window": "all"}},
+        None, None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    at.selectbox(key="ws_0_bands").set_value("quantile").run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["bands"] == "quantile"
+
+
 def test_workspace_exclude_panel(ui_env):
     """FR-17: UI 添加/移除屏蔽段 → 配置即时更新, 每图独立."""
     _seed_file_db(ui_env)

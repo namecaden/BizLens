@@ -1,4 +1,4 @@
-"""内置预设框架 (FR-16, 8 个).
+"""内置预设框架 (FR-16, 9 个).
 
 旧版 4 图 (git 历史 37f03ce) 的分析思路作为框架参考, 代码全部重写.
 预设公司无关: 只描述"画什么/怎么画", 公司由调用方决定.
@@ -75,6 +75,7 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
         },
     ),
     ("PE估值分析", {"module": "pe_valuation", "range": "all", "bands": "both", "window": "all"}),
+    ("市销率估值分析", {"module": "ps_valuation", "range": "all", "bands": "both", "window": "all"}),
     ("主营构成", {"module": "segments_composition", "range": "all", "classify_type": "按产品分类"}),
     (
         "多公司对比",

@@ -1,4 +1,4 @@
-"""模板引擎与内置预设测试 (M2 验收: 预设 1/2 可渲染, 8 预设全通过)."""
+"""模板引擎与内置预设测试 (M2 验收: 预设 1/2 可渲染, 9 预设全通过)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from bizlens.charts import BUILTIN_PRESETS, build_figure, seed_builtin_presets
 
 
 def test_seed_idempotent(stocked_repo):
-    assert seed_builtin_presets(stocked_repo) == 8
+    assert seed_builtin_presets(stocked_repo) == 9
     assert seed_builtin_presets(stocked_repo) == 0
-    assert len(stocked_repo.preset_list()) == 8
+    assert len(stocked_repo.preset_list()) == 9
 
 
 def test_seed_upgrades_outdated_builtin(stocked_repo):
@@ -72,6 +72,12 @@ def test_all_builtin_presets_render(stocked_repo):
             stocked_repo.upsert_quotes("000651", [
                 {"trade_date": "2024-01-02", "close": 30.0},
                 {"trade_date": "2024-01-05", "close": 31.0},
+            ])
+        if config.get("module") == "ps_valuation":
+            # PS(TTM) 首个可用日 = 2024-04-30 (年报/Q1 法定披露截止), 需补充其后行情
+            stocked_repo.upsert_quotes("600900", [
+                {"trade_date": d.strftime("%Y-%m-%d"), "close": 25.0, "total_mv": 6e11}
+                for d in pd.bdate_range("2024-04-30", "2024-06-28")
             ])
         fig = build_figure(stocked_repo, "600900", config,
                            start="2023-01-01", end="2024-12-31")
@@ -234,6 +240,69 @@ def test_pe_valuation_window(stocked_repo):
     levels = sorted(sh.y0 for sh in fig.layout.shapes)
     assert levels[1] == pytest.approx(pe.mean())
     assert "统计窗口: 近3年" in fig.layout.title.text
+
+
+def _extend_quotes_for_ps(repo):
+    """PS(TTM) 首个可用日 = 2024-04-30, 补充其后行情 (夹具原行情止于 2024-03-29)."""
+    repo.upsert_quotes("600900", [
+        {"trade_date": d.strftime("%Y-%m-%d"), "close": 25.0 + i * 0.1, "total_mv": 6e11 + i * 1e9}
+        for i, d in enumerate(pd.bdate_range("2024-04-30", "2024-06-28"))
+    ])
+
+
+def test_ps_ttm_point_in_time(stocked_repo):
+    """PS(TTM) = 总市值 / TTM营收, 按法定披露截止日可用 (无未来函数)."""
+    from bizlens.charts.modules import ps_ttm_series
+
+    _extend_quotes_for_ps(stocked_repo)
+    ps = ps_ttm_series(stocked_repo, "600900").dropna()
+    assert not ps.empty
+    # 2023 年报与 2024Q1 均于 2024-04-30 才可用, 之前无 PS (即使 1-3 月有行情)
+    assert ps.index.min() >= pd.Timestamp("2024-04-30")
+    # TTM(2024Q1) = 140 + 130(2023年报) - 100(2023Q1) = 170; 同日年报 130 被 Q1 覆盖
+    assert ps.loc[pd.Timestamp("2024-04-30")] == pytest.approx(6e11 / 170.0)
+    assert ps.iloc[-1] == pytest.approx((6e11 + (len(ps) - 1) * 1e9) / 170.0)
+
+
+def test_ps_valuation_render_and_bands(stocked_repo):
+    """PS 估值图: 收盘价(左) + PS(TTM)(右) + 参考线画右轴, 口径可配置."""
+    _extend_quotes_for_ps(stocked_repo)
+    fig = build_figure(stocked_repo, "600900", {"module": "ps_valuation"})
+    names = [t.name for t in fig.data]
+    assert "收盘价" in names and "PS(TTM)" in names
+    assert "PS估值分析" in fig.layout.title.text
+    assert len(fig.layout.shapes) == 6
+    assert all(sh.yref == "y2" for sh in fig.layout.shapes)
+
+    from bizlens.charts.modules import ps_ttm_series
+
+    ps = ps_ttm_series(stocked_repo, "600900").dropna()
+    fig_s = build_figure(stocked_repo, "600900", {"module": "ps_valuation", "bands": "sigma"})
+    levels = sorted(sh.y0 for sh in fig_s.layout.shapes)
+    assert levels[0] == pytest.approx(ps.mean() - ps.std())
+    assert levels[1] == pytest.approx(ps.mean())
+    assert levels[2] == pytest.approx(ps.mean() + ps.std())
+
+
+def test_ps_valuation_exclude(stocked_repo):
+    """FR-17 屏蔽同样作用于 PS 曲线与参考线."""
+    _extend_quotes_for_ps(stocked_repo)
+    base = {"module": "ps_valuation", "bands": "sigma"}
+    fig_all = build_figure(stocked_repo, "600900", base)
+    fig_ex = build_figure(stocked_repo, "600900", {
+        **base, "exclude": [{"start": "2024-06-01", "end": "2024-06-30"}],
+    })
+    ps_trace = next(t for t in fig_ex.data if t.name == "PS(TTM)")
+    assert all(pd.Timestamp(d) < pd.Timestamp("2024-06-01") for d in ps_trace.x)
+    mean_all = sorted(sh.y0 for sh in fig_all.layout.shapes)[1]
+    mean_ex = sorted(sh.y0 for sh in fig_ex.layout.shapes)[1]
+    assert mean_ex < mean_all  # 剔除末端高市值段 → 均值下移
+
+
+def test_ps_valuation_missing_data(stocked_repo):
+    """行情止于首个披露截止日之前 → 无可用 PS, 明确报错."""
+    with pytest.raises(ValueError, match="PS"):
+        build_figure(stocked_repo, "600900", {"module": "ps_valuation"})
 
 
 def test_segments_stacked(stocked_repo):

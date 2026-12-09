@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from sqlalchemy import select
 
-from bizlens.series.access import apply_exclude, get_series
+from bizlens.series.access import _quotes_series, apply_exclude, financial_series, get_series
 from bizlens.storage.models import BusinessSegment
 from bizlens.storage.repository import Repository
 
@@ -26,6 +26,77 @@ def _pe_hline(fig: go.Figure, level: float, color: str, dash: str, label: str) -
         text=label, showarrow=False, font=dict(size=10, color=color),
         bgcolor="rgba(255,255,255,0.7)",
     )
+
+
+def ps_ttm_series(repo: Repository, code: str) -> pd.Series:
+    """日频 PS(TTM) = 总市值 / TTM 营业收入 (point-in-time, 无未来函数).
+
+    TTM 营收 = 本期累计 + 上年年报 - 上年同期累计 (Q4 即年报).
+    报告期按法定披露截止日才视为可用: Q1→4/30, 中报→8/31, Q3→10/31, 年报→次年4/30.
+    """
+    rev = financial_series(repo, code, "income", "OPERATE_INCOME")
+    ttm: dict[pd.Timestamp, float] = {}
+    for p, v in rev.sort_index().items():
+        if pd.isna(v):
+            continue
+        if p.month == 12:
+            ttm[p] = v
+        else:
+            pa = rev.get(pd.Timestamp(p.year - 1, 12, 31))
+            ps_ = rev.get(pd.Timestamp(p.year - 1, p.month, p.day))
+            if pa is not None and ps_ is not None and not pd.isna(pa) and not pd.isna(ps_):
+                ttm[p] = v + pa - ps_
+
+    def deadline(p: pd.Timestamp) -> pd.Timestamp:
+        if p.month == 3:
+            return pd.Timestamp(p.year, 4, 30)
+        if p.month == 6:
+            return pd.Timestamp(p.year, 8, 31)
+        if p.month == 9:
+            return pd.Timestamp(p.year, 10, 31)
+        return pd.Timestamp(p.year + 1, 4, 30)
+
+    # 按报告期顺序写入: 同一截止日 (年报与 Q1 均为 4/30) 以更新的 Q1 为准
+    avail = pd.Series({deadline(p): v for p, v in sorted(ttm.items())}).sort_index()
+    avail = avail[avail > 0]
+    mv = _quotes_series(repo, code, "total_mv")
+    if avail.empty or mv.empty:
+        return pd.Series(dtype=float, name="ps_ttm")
+    ttm_daily = avail.reindex(avail.index.union(mv.index)).ffill().reindex(mv.index)
+    ps = mv / ttm_daily
+    ps.name = "ps_ttm"
+    return ps
+
+
+def _valuation_bands(
+    fig: go.Figure, valid: pd.Series, config: dict, precision: int = 1,
+) -> tuple[str, str]:
+    """估值参考线 (PE/PS 共用): bands=quantile/sigma/both, window=all/5y/3y.
+
+    统计基于传入的 valid 序列 (调用方需已应用屏蔽/范围), 参考线画在右轴 y2.
+    """
+    window = config.get("window", "all")
+    if window in ("3y", "5y") and not valid.empty:
+        cutoff = valid.index.max() - pd.DateOffset(years=int(window[0]))
+        valid = valid[valid.index >= cutoff]
+    bands = config.get("bands", "both")
+    if not valid.empty:
+        if bands in ("quantile", "both"):
+            for q, color in [(0.25, "green"), (0.5, "orange"), (0.75, "red")]:
+                level = float(valid.quantile(q))
+                _pe_hline(fig, level, color, "dash", f"{int(q * 100)}分位 {level:.{precision}f}")
+        if bands in ("sigma", "both"):
+            mu, sd = float(valid.mean()), float(valid.std())
+            _pe_hline(fig, mu, "gray", "dot", f"均值 {mu:.{precision}f}")
+            _pe_hline(fig, mu + sd, "red", "dashdot", f"+1σ {mu + sd:.{precision}f} (高估)")
+            _pe_hline(fig, mu - sd, "green", "dashdot", f"-1σ {mu - sd:.{precision}f} (低估)")
+    return bands, window
+
+
+_VALUATION_LABELS = {
+    "window": {"all": "全历史", "3y": "近3年", "5y": "近5年"},
+    "bands": {"quantile": "分位带", "sigma": "均值±1σ", "both": "分位带+均值±1σ"},
+}
 
 
 def pe_valuation(
@@ -61,26 +132,10 @@ def pe_valuation(
     )
 
     # 统计窗口: 参考线只用近 N 年数据计算 (图中曲线仍按显示范围)
-    window = config.get("window", "all")
-    valid = pe_ttm.dropna()
-    if window in ("3y", "5y") and not valid.empty:
-        cutoff = valid.index.max() - pd.DateOffset(years=int(window[0]))
-        valid = valid[valid.index >= cutoff]
+    bands, window = _valuation_bands(fig, pe_ttm.dropna(), config)
 
-    bands = config.get("bands", "both")
-    if not valid.empty:
-        if bands in ("quantile", "both"):
-            for q, color in [(0.25, "green"), (0.5, "orange"), (0.75, "red")]:
-                level = float(valid.quantile(q))
-                _pe_hline(fig, level, color, "dash", f"{int(q * 100)}分位 {level:.1f}")
-        if bands in ("sigma", "both"):
-            mu, sd = float(valid.mean()), float(valid.std())
-            _pe_hline(fig, mu, "gray", "dot", f"均值 {mu:.1f}")
-            _pe_hline(fig, mu + sd, "red", "dashdot", f"+1σ {mu + sd:.1f} (高估)")
-            _pe_hline(fig, mu - sd, "green", "dashdot", f"-1σ {mu - sd:.1f} (低估)")
-
-    window_label = {"all": "全历史", "3y": "近3年", "5y": "近5年"}.get(window, "全历史")
-    bands_label = {"quantile": "分位带", "sigma": "均值±1σ", "both": "分位带+均值±1σ"}.get(bands, "分位带+均值±1σ")
+    window_label = _VALUATION_LABELS["window"].get(window, "全历史")
+    bands_label = _VALUATION_LABELS["bands"].get(bands, "分位带+均值±1σ")
     fig.update_layout(
         title=config.get("title") or f"{code} PE估值分析 · {bands_label} · 统计窗口: {window_label}",
         template="plotly_white", hovermode="x unified", height=420,
@@ -88,6 +143,52 @@ def pe_valuation(
     )
     fig.update_yaxes(title_text="收盘价", secondary_y=False)
     fig.update_yaxes(title_text="PE", secondary_y=True)
+    return fig
+
+
+def ps_valuation(
+    repo: Repository,
+    code: str,
+    config: dict,
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
+    codes: list[str] | None = None,
+) -> go.Figure:
+    """PS 估值分析 (市销率): 收盘价(左) + PS(TTM)(右) + 可配置估值参考线.
+
+    适用于利润波动大/亏损但营收稳定的公司 (如周期底部的比亚迪).
+    PS(TTM) = 总市值 / TTM 营业收入, 自算 point-in-time (无未来函数).
+    config 选项与 PE 估值一致: bands / window / exclude.
+    """
+    from plotly.subplots import make_subplots
+
+    close = get_series(repo, code, "quotes", "close", start, end, "D")
+    ps = ps_ttm_series(repo, code)
+    if start is not None:
+        ps = ps[ps.index >= start]
+    if end is not None:
+        ps = ps[ps.index <= end]
+    excludes = config.get("exclude")
+    close = apply_exclude(close, excludes)
+    ps = apply_exclude(ps, excludes)
+    if ps.dropna().empty:
+        raise ValueError(f"{code} 无法计算 PS(TTM): 缺少总市值或营业收入数据")
+
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(go.Scatter(x=close.index, y=close.values, name="收盘价", mode="lines"), secondary_y=False)
+    fig.add_trace(go.Scatter(x=ps.index, y=ps.values, name="PS(TTM)", mode="lines"), secondary_y=True)
+
+    bands, window = _valuation_bands(fig, ps.dropna(), config, precision=2)
+
+    window_label = _VALUATION_LABELS["window"].get(window, "全历史")
+    bands_label = _VALUATION_LABELS["bands"].get(bands, "分位带+均值±1σ")
+    fig.update_layout(
+        title=config.get("title") or f"{code} PS估值分析(市销率) · {bands_label} · 统计窗口: {window_label}",
+        template="plotly_white", hovermode="x unified", height=420,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    fig.update_yaxes(title_text="收盘价", secondary_y=False)
+    fig.update_yaxes(title_text="PS(TTM)", secondary_y=True)
     return fig
 
 
@@ -188,6 +289,7 @@ def multi_compare(
 
 MODULE_BUILDERS = {
     "pe_valuation": pe_valuation,
+    "ps_valuation": ps_valuation,
     "segments_composition": segments_composition,
     "multi_compare": multi_compare,
 }

@@ -12,7 +12,7 @@ config 结构:
      "label": "可选图例名"}
   ]
 }
-特殊图表走模块: {"module": "pe_valuation|segments_composition|multi_compare", ...}
+特殊图表走模块: {"module": "pe_valuation|ps_valuation|segments_composition|multi_compare", ...}
 """
 
 from __future__ import annotations
