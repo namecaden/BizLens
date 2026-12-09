@@ -21,7 +21,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from bizlens.series.access import get_series, resolve_range
+from bizlens.series.access import apply_exclude, get_series, resolve_range
 from bizlens.storage.repository import Repository
 
 _STYLE_LABEL = {"line": "线", "bar": "柱", "area": "面积"}
@@ -71,6 +71,7 @@ def build_figure(
         raise ValueError("配置缺少 series")
 
     normalize = bool(config.get("normalize", False))
+    excludes = config.get("exclude")
     secondary = any(sp.get("axis") == "right" for sp in specs)
     fig = make_subplots(specs=[[{"secondary_y": secondary}]])
 
@@ -81,6 +82,7 @@ def build_figure(
             repo, code, spec["category"], spec["name"],
             start_ts, end_ts, spec.get("freq", "D"),
         )
+        s = apply_exclude(s, excludes)
         if s.dropna().empty:
             continue  # 无数据序列跳过, 不报错 (FR 交互规则 3)
         if normalize:

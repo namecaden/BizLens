@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pandas as pd
 import plotly.graph_objects as go
 import pytest
 
@@ -103,6 +104,84 @@ def test_empty_series_skipped(stocked_repo):
     ]}
     fig = build_figure(stocked_repo, "600900", config)
     assert len(fig.data) == 1  # 空序列跳过不报错
+
+
+def test_exclude_ranges_engine(stocked_repo):
+    """FR-17: 屏蔽时间段后曲线不含该段数据, 每图独立."""
+    config = {
+        "series": [{"category": "quotes", "name": "close", "freq": "D"}],
+        "exclude": [{"start": "2024-02-01", "end": "2024-02-29"}],
+    }
+    fig = build_figure(stocked_repo, "600900", config)
+    xs = [pd.Timestamp(d) for d in fig.data[0].x]
+    assert not any(pd.Timestamp("2024-02-01") <= x <= pd.Timestamp("2024-02-29") for x in xs)
+    assert any(x < pd.Timestamp("2024-02-01") for x in xs)
+    assert any(x > pd.Timestamp("2024-02-29") for x in xs)
+    # 无屏蔽配置 → 全量
+    fig_full = build_figure(stocked_repo, "600900", {"series": config["series"]})
+    assert len(fig_full.data[0].x) > len(fig.data[0].x)
+
+
+def test_exclude_normalize_base(stocked_repo):
+    """屏蔽后归一化基准 = 剩余首点."""
+    config = {
+        "normalize": True,
+        "series": [{"category": "quotes", "name": "close", "freq": "D"}],
+        "exclude": [{"start": "2024-01-01", "end": "2024-01-31"}],
+    }
+    fig = build_figure(stocked_repo, "600900", config)
+    assert fig.data[0].y[0] == pytest.approx(100.0)
+    assert pd.Timestamp(fig.data[0].x[0]) >= pd.Timestamp("2024-02-01")
+
+
+def test_exclude_open_ended(stocked_repo):
+    """缺省 start/end = 开区间."""
+    from bizlens.series.access import apply_exclude, get_series
+
+    s = get_series(stocked_repo, "600900", "quotes", "close", freq="D")
+    s1 = apply_exclude(s, [{"end": "2024-01-31"}])
+    assert s1.index.min() >= pd.Timestamp("2024-02-01")
+    s2 = apply_exclude(s, [{"start": "2024-03-01"}])
+    assert s2.index.max() <= pd.Timestamp("2024-02-29")
+    assert apply_exclude(s, None).equals(s)
+    assert apply_exclude(s, []).equals(s)
+
+
+def test_pe_valuation_exclude_changes_bands(stocked_repo):
+    """屏蔽高估值段后, 参考线统计量随之变化."""
+    base = {"module": "pe_valuation", "bands": "sigma"}
+    fig_all = build_figure(stocked_repo, "600900", base)
+    fig_ex = build_figure(stocked_repo, "600900", {
+        **base, "exclude": [{"start": "2024-03-01", "end": "2024-03-31"}],
+    })
+    mean_all = sorted(sh.y0 for sh in fig_all.layout.shapes)[1]
+    mean_ex = sorted(sh.y0 for sh in fig_ex.layout.shapes)[1]
+    assert mean_ex < mean_all  # 剔除末端高 PE 段 → 均值下移
+    # 曲线也不含屏蔽段
+    pe_trace = next(t for t in fig_ex.data if t.name == "PE(TTM)")
+    assert all(pd.Timestamp(d) < pd.Timestamp("2024-03-01") for d in pe_trace.x)
+
+
+def test_segments_and_multi_compare_exclude(stocked_repo):
+    fig = build_figure(stocked_repo, "600900", {
+        "module": "segments_composition",
+        "exclude": [{"start": "2024-01-01", "end": "2024-12-31"}],
+    })
+    assert all(pd.Timestamp(d) < pd.Timestamp("2024-01-01") for d in fig.data[0].x)
+
+    stocked_repo.stock_upsert("000651", name="格力电器")
+    stocked_repo.watchlist_add("000651")
+    stocked_repo.upsert_quotes("000651", [
+        {"trade_date": "2024-01-02", "close": 30.0},
+        {"trade_date": "2024-02-05", "close": 31.0},
+    ])
+    fig2 = build_figure(stocked_repo, "600900", {
+        "module": "multi_compare",
+        "series": [{"category": "quotes", "name": "close", "freq": "D"}],
+        "exclude": [{"start": "2024-02-01", "end": "2024-02-29"}],
+    })
+    for t in fig2.data:
+        assert all(not (pd.Timestamp("2024-02-01") <= pd.Timestamp(d) <= pd.Timestamp("2024-02-29")) for d in t.x)
 
 
 def test_invalid_config(stocked_repo):

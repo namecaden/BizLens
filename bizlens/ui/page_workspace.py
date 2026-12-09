@@ -13,7 +13,7 @@ import streamlit as st
 
 from bizlens.charts import build_figure
 from bizlens.core.statistics import describe
-from bizlens.series.access import get_series, list_series
+from bizlens.series.access import apply_exclude, get_series, list_series
 from bizlens.ui.common import (
     RANGE_OPTIONS,
     company_has_data,
@@ -185,14 +185,43 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
             st.error(str(exc))
 
 
+def _exclude_panel(i: int, slot: dict) -> None:
+    """FR-17 单图数据屏蔽: 每图独立配置屏蔽时间段, 随模板/工作台保存."""
+    config = slot["config"]
+    excludes = config.get("exclude", [])
+    with st.expander(f"🚫 数据屏蔽 ({len(excludes)} 段) — 剔除情绪异常期, 曲线/统计/参考线均基于剩余数据"):
+        changed = False
+        kept: list[dict] = []
+        for j, r in enumerate(excludes):
+            c1, c2 = st.columns([4, 1])
+            c1.caption(f"段 {j + 1}: {r.get('start') or '最早'} ~ {r.get('end') or '最新'}")
+            if c2.button("移除", key=f"ws_{i}_exdel_{j}"):
+                changed = True
+            else:
+                kept.append(r)
+        c1, c2, c3 = st.columns([2, 2, 1])
+        new_start = c1.date_input("屏蔽起", value=None, key=f"ws_{i}_exstart")
+        new_end = c2.date_input("屏蔽止", value=None, key=f"ws_{i}_exend")
+        if c3.button("＋ 添加", key=f"ws_{i}_exadd", use_container_width=True):
+            if new_start and new_end and new_start <= new_end:
+                kept.append({"start": str(new_start), "end": str(new_end)})
+                changed = True
+            else:
+                st.warning("请选择有效的起止日期 (起 ≤ 止)")
+        if changed:
+            slot["config"] = {**config, "exclude": kept}
+            st.rerun()
+
+
 def _stats_expander(repo, code: str, config: dict, start, end) -> None:
     if "series" not in config:
         return
-    with st.expander("📊 描述统计 (跟随所选序列)"):
+    with st.expander("📊 描述统计 (跟随所选序列与屏蔽)"):
         rows = []
         for sp in config["series"]:
             try:
                 s = get_series(repo, code, sp["category"], sp["name"], start, end, sp.get("freq", "D"))
+                s = apply_exclude(s, config.get("exclude"))
                 if s.dropna().empty:
                     continue
                 st_ = describe(s)
@@ -240,6 +269,8 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         )
         if bands != cur_bands or window != cur_win:
             slot["config"] = {**config, "bands": bands, "window": window}
+
+    _exclude_panel(i, slot)
 
     try:
         fig = build_figure(repo, code, slot["config"], start, end)

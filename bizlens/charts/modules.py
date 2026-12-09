@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from sqlalchemy import select
 
-from bizlens.series.access import get_series
+from bizlens.series.access import apply_exclude, get_series
 from bizlens.storage.models import BusinessSegment
 from bizlens.storage.repository import Repository
 
@@ -47,6 +47,10 @@ def pe_valuation(
     close = get_series(repo, code, "quotes", "close", start, end, "D")
     pe_ttm = get_series(repo, code, "quotes", "pe_ttm", start, end, "D")
     pe = get_series(repo, code, "quotes", "pe", start, end, "D")
+    excludes = config.get("exclude")
+    close = apply_exclude(close, excludes)
+    pe_ttm = apply_exclude(pe_ttm, excludes)
+    pe = apply_exclude(pe, excludes)
 
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     fig.add_trace(go.Scatter(x=close.index, y=close.values, name="收盘价", mode="lines"), secondary_y=False)
@@ -117,6 +121,12 @@ def segments_composition(
         df = df[df.period >= start]
     if end is not None:
         df = df[df.period <= end]
+    for r in config.get("exclude") or []:
+        lo = pd.Timestamp(r["start"]) if r.get("start") else pd.Timestamp.min
+        hi = pd.Timestamp(r["end"]) if r.get("end") else pd.Timestamp.max
+        df = df[~((df.period >= lo) & (df.period <= hi))]
+    if df.empty:
+        raise ValueError(f"{code} 屏蔽后无主营构成数据 ({classify})")
     pivot = df.pivot_table(index="period", columns="segment", values="ratio", aggfunc="sum").fillna(0.0)
     pivot = pivot.sort_index()
     top = pivot.mean().sort_values(ascending=False).head(top_n).index.tolist()
@@ -159,6 +169,7 @@ def multi_compare(
     fig = go.Figure()
     for c in targets:
         s = get_series(repo, c, spec["category"], spec["name"], start, end, spec.get("freq", "D"))
+        s = apply_exclude(s, config.get("exclude"))
         s = s.dropna()
         if s.empty or s.iloc[0] == 0:
             continue

@@ -134,6 +134,36 @@ def test_workspace_pe_bands_selector(ui_env):
     assert at.session_state["ws_slots"][0]["config"]["window"] == "5y"
 
 
+def test_workspace_exclude_panel(ui_env):
+    """FR-17: UI 添加/移除屏蔽段 → 配置即时更新, 每图独立."""
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": None, "config": {"range": "all", "series": [
+            {"category": "quotes", "name": "close", "freq": "D"}]}},
+        {"preset": None, "config": {"range": "all", "series": [
+            {"category": "quotes", "name": "close", "freq": "D"}]}},
+        None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    import datetime
+
+    at.date_input(key="ws_0_exstart").set_value(datetime.date(2024, 1, 1)).run()
+    at.date_input(key="ws_0_exend").set_value(datetime.date(2024, 1, 31)).run()
+    at.button(key="ws_0_exadd").click().run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["exclude"] == [
+        {"start": "2024-01-01", "end": "2024-01-31"}]
+    # 图2 不受图1 屏蔽影响 (每图独立)
+    assert "exclude" not in at.session_state["ws_slots"][1]["config"]
+    # 移除
+    at.button(key="ws_0_exdel_0").click().run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["exclude"] == []
+
+
 def test_report_page_generate(ui_env):
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=60)

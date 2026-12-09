@@ -132,6 +132,22 @@ def _resample(s: pd.Series, native: str, freq: str) -> pd.Series:
     return daily.resample(_RESAMPLE_RULE[target]).last().dropna()
 
 
+def apply_exclude(s: pd.Series, excludes: list[dict] | None) -> pd.Series:
+    """按时间段屏蔽数据 (FR-17): excludes = [{"start": "2015-01-01", "end": "2015-12-31"}, ...].
+
+    start/end 可缺省 (开区间); 屏蔽在重采样与窗口过滤之后执行,
+    曲线/归一化基准/统计/参考线均基于屏蔽后数据.
+    """
+    if not excludes or s.empty:
+        return s
+    keep = pd.Series(True, index=s.index)
+    for r in excludes:
+        lo = pd.Timestamp(r["start"]) if r.get("start") else pd.Timestamp.min
+        hi = pd.Timestamp(r["end"]) if r.get("end") else pd.Timestamp.max
+        keep &= ~((s.index >= lo) & (s.index <= hi))
+    return s[keep]
+
+
 def get_series(
     repo: Repository,
     code: str,
