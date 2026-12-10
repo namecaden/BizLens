@@ -3,9 +3,9 @@
 > 业务透镜 · A 股上市公司财报与业务分析工具
 
 抓取公开数据 → 本地 SQLite 增量存储 → 指标/业务分析 → 交互式图表。
-**CLI 管数据，UI 做分析**（UI 已交付：四图工作台 · 自由叠图 · 模板库 · 报告导出）。
+**CLI 管数据，UI 做分析**（UI 已交付：四图工作台 · 自由叠图 · 模板库 · 报告导出 · 估值备忘录）。
 
-📄 **[项目需求规划 v1.3](docs/REQUIREMENTS.md)**（含 UI 设计稿 · 自由叠图 · 四图工作台 · 模板库 · 数据屏蔽）
+📄 **[项目需求规划 v1.5](docs/REQUIREMENTS.md)**（含 UI 设计稿 · 自由叠图 · 四图工作台 · 模板库 · 数据屏蔽 · PS 估值 · 估值备忘录）
 
 ## 快速开始
 
@@ -34,6 +34,7 @@ python3 -m venv .venv
    - **数据屏蔽**：每图独立添加/移除屏蔽时间段（剔除情绪泡沫期），曲线/统计/估值参考线基于剩余数据，配置随模板保存
    - PE/PS 估值图可切换参考线口径（分位带 / 均值±1σ / 两者）与统计窗口（全历史/近5年/近3年）；PS(TTM) 自算 point-in-time（无未来函数），适合比亚迪这类利润波动大的公司
 3. **报告导出页**：单公司 Markdown 分析报告 + 关联交互图表 HTML，一键下载
+4. **估值备忘录页**：公司类型 → 估值方式速查（银行看 PB / 比亚迪看 PS / 茅台看 PE…）、通用估值方法手册（PE/PS/PB/PEG/EV-EBITDA/股息率/DCF/历史分位法）、实战注意事项、关注清单 PE/PS/PB 实时分位速览
 
 ## CLI 命令
 
@@ -44,7 +45,7 @@ python3 -m venv .venv
 | `bizlens add / remove / list` | 关注清单管理 |
 | `bizlens fetch 600900 [--type financial\|quotes\|segments]` | 抓取指定公司/类型 |
 | `bizlens sync [--code 600900]` | 增量更新（默认清单全部，重复运行只追加/修正） |
-| `bizlens ui` | 启动 Streamlit UI（数据管理 / 四图工作台 / 报告导出） |
+| `bizlens ui` | 启动 Streamlit UI（数据管理 / 四图工作台 / 报告导出 / 估值备忘录） |
 
 ## 换机器 / 多机开发
 
@@ -63,7 +64,7 @@ python3 -m venv .venv
 
 架构分层：`core`（描述统计）/ `metrics`（指标注册表+自定义）/ `series`（统一取数+重采样）/
 `sources`（akshare 适配器）/ `storage`（仓储+迁移）/ `charts`（模板引擎+预设）/
-`importer`（文件导入）/ `report`（MD 报告）/ `cli` / `ui`（Streamlit 三页面）。详见需求文档第 7 节。
+`importer`（文件导入）/ `report`（MD 报告）/ `cli` / `ui`（Streamlit 四页面）。详见需求文档第 7 节。
 
 ## 里程碑
 

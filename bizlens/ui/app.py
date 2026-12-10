@@ -14,7 +14,7 @@ from bizlens.ui.common import db_ready, sidebar_status  # noqa: E402
 st.sidebar.title("BizLens 🔍")
 page = st.sidebar.radio(
     "导航",
-    ["📦 数据管理", "📈 分析工作台", "📄 报告导出"],
+    ["📦 数据管理", "📈 分析工作台", "📄 报告导出", "📚 估值备忘录"],
     label_visibility="collapsed",
 )
 with st.sidebar:
@@ -30,6 +30,10 @@ if page == "📦 数据管理":
     render()
 elif page == "📈 分析工作台":
     from bizlens.ui.page_workspace import render
+
+    render()
+elif page == "📚 估值备忘录":
+    from bizlens.ui.page_valuation_guide import render
 
     render()
 else:

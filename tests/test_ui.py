@@ -185,6 +185,19 @@ def test_workspace_exclude_panel(ui_env):
     assert at.session_state["ws_slots"][0]["config"]["exclude"] == []
 
 
+def test_valuation_guide_page(ui_env):
+    """FR-18: 估值备忘录页可运行, 4 个 tab, 关注清单速览对缺数据公司显示 —."""
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    at.sidebar.radio[0].set_value("📚 估值备忘录").run()
+    assert not at.exception
+    assert at.title[0].value == "📚 估值备忘录"
+    assert len(at.tabs) == 4
+    # 速览表: 夹具公司无 PB/PS 数据 → 显示 —, 不报错
+    assert len(at.dataframe) >= 2
+
+
 def test_report_page_generate(ui_env):
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=60)
