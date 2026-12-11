@@ -34,13 +34,15 @@ def setup_metrics() -> None:
 
 
 def init_db() -> int:
-    """一键建库 + 迁移 + 播种内置预设, 返回新增预设数."""
-    from bizlens.charts.presets import seed_builtin_presets
+    """一键建库 + 迁移 + 播种内置预设与合并方案, 返回新增预设数."""
+    from bizlens.charts.presets import seed_builtin_mappings, seed_builtin_presets
 
     settings = load_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     upgrade_to_head(settings.db_url)
-    return seed_builtin_presets(Repository(make_engine(settings.db_url)))
+    repo = Repository(make_engine(settings.db_url))
+    seed_builtin_mappings(repo)
+    return seed_builtin_presets(repo)
 
 
 def db_ready() -> bool:

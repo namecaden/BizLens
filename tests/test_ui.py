@@ -198,6 +198,62 @@ def test_valuation_guide_page(ui_env):
     assert len(at.dataframe) >= 2
 
 
+def test_workspace_structure_editor(ui_env):
+    """FR-19: 分组编辑器打开/点选模式分组/保存方案 → 槽位配置与库同步."""
+    repo = _seed_file_db(ui_env)
+    fin = []
+    for p in ("2023-12-31", "2024-03-31"):
+        fin += [
+            {"period": p, "statement_type": "balance", "item_name": "SHORT_LOAN", "value": 100.0},
+            {"period": p, "statement_type": "balance", "item_name": "LONG_LOAN", "value": 200.0},
+            {"period": p, "statement_type": "balance", "item_name": "ACCOUNTS_PAYABLE", "value": 180.0},
+        ]
+    repo.upsert_financial_items("600900", fin)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": None, "config": {"module": "structure_bar", "range": "all", "statement": "balance", "groups": []}},
+        None, None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    # 打开编辑器 (默认拖拽模式在 AppTest 中返回初始值, 不应报错)
+    at.button(key="ws_ge_btn_0").click().run()
+    assert not at.exception
+    # 切点选模式 → 添加组 → 多选科目
+    at.checkbox(key="ge_0_click").check().run()
+    assert not at.exception
+    at.text_input(key="ge_0_newname").set_value("有息负债").run()
+    at.button(key="ge_0_add").click().run()
+    assert not at.exception
+    at.multiselect(key="ge_0_ms_0").set_value(["SHORT_LOAN", "LONG_LOAN"]).run()
+    assert not at.exception
+    groups = at.session_state["ws_slots"][0]["config"]["groups"]
+    assert groups == [{"name": "有息负债", "items": ["SHORT_LOAN", "LONG_LOAN"]}]
+    # 保存方案 → 入库 + 槽位改为 mapping 引用
+    at.text_input(key="ge_0_save_name").set_value("我的负债方案").run()
+    at.button(key="ge_0_save").click().run()
+    assert not at.exception
+    assert repo.mapping_get("我的负债方案") is not None
+    assert at.session_state["ws_slots"][0]["config"]["mapping"] == "我的负债方案"
+    # 关闭编辑器
+    at.button(key="ws_ge_btn_0").click().run()
+    assert not at.exception
+
+
+def test_workspace_structure_builtin_preset(ui_env):
+    """内置「资产负债结构」预设可加载; 缺科目公司显示警告而非崩溃."""
+    _seed_file_db(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": "资产负债结构", "config": {"module": "structure_bar", "range": "all", "mapping": "负债结构示例"}},
+        None, None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception  # 夹具无负债叶子科目 → 渲染警告, 不抛异常
+
+
 def test_report_page_generate(ui_env):
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=60)

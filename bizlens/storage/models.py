@@ -123,6 +123,25 @@ class ChartPreset(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class ItemMapping(Base):
+    """科目合并方案 (FR-19, 公司无关, 随 .db 迁移).
+
+    statement_type: balance / income / cashflow
+    config: JSON {"groups": [{"name": "组名", "items": ["科目", ...]}, ...]}
+    虚拟聚合: 分析时按方案求和, 原始数据不变.
+    """
+
+    __tablename__ = "item_mappings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    statement_type: Mapped[str] = mapped_column(String(20))
+    config: Mapped[str] = mapped_column(Text)
+    builtin: Mapped[bool] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class FetchLog(Base):
     """同步/导入记录."""
 

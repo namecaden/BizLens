@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
-ui = ["streamlit>=1.35"]
+ui = ["streamlit>=1.35", "streamlit-sortables>=0.3"]
 
 [project.scripts]
 bizlens = "bizlens.cli.main:main"

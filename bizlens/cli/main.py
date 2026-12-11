@@ -37,13 +37,17 @@ def init() -> None:
     settings = load_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     upgrade_to_head(settings.db_url)
-    from bizlens.charts.presets import seed_builtin_presets
+    from bizlens.charts.presets import seed_builtin_mappings, seed_builtin_presets
 
-    seeded = seed_builtin_presets(Repository(make_engine(settings.db_url)))
+    repo = Repository(make_engine(settings.db_url))
+    seeded = seed_builtin_presets(repo)
+    seeded_mappings = seed_builtin_mappings(repo)
     typer.echo(f"✅ 数据库已就绪: {settings.db_path}")
     typer.echo(f"   schema 版本: {current_revision(settings.db_url)} (最新: {head_revision()})")
     if seeded:
         typer.echo(f"   内置图表预设: 新增 {seeded} 个")
+    if seeded_mappings:
+        typer.echo(f"   内置科目合并方案: 新增 {seeded_mappings} 个")
 
 
 @app.command()

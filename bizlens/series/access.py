@@ -157,7 +157,7 @@ def get_series(
     end: str | pd.Timestamp | None = None,
     freq: str = "D",
 ) -> pd.Series:
-    """统一取数: category = quotes / financial / metric / segment."""
+    """统一取数: category = quotes / financial / metric / segment / group."""
     if category == "quotes":
         s, native = _quotes_series(repo, code, name), "D"
     elif category == "financial":
@@ -168,6 +168,10 @@ def get_series(
         s, native = compute_series(repo, code, name), "Q"
     elif category == "segment":
         s, native = _segment_series(repo, code, name), "Q"
+    elif category == "group":
+        from bizlens.series.grouping import group_series
+
+        s, native = group_series(repo, code, name), "Q"
     else:
         raise ValueError(f"未知数据类别: {category}")
 
@@ -214,9 +218,15 @@ def list_series(repo: Repository, code: str) -> dict[str, list[str]]:
                 .distinct()
             ).all()
         ]
+    groups = [
+        f"{m['name']}:{g['name']}"
+        for m in repo.mapping_list()
+        for g in m["config"]["groups"]
+    ]
     return {
         "quotes": list(QUOTE_FIELDS),
         "financial": fin,
         "metric": [m.name for m in list_metrics()],
         "segment": seg,
+        "group": groups,
     }

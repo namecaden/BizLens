@@ -1,4 +1,4 @@
-"""模板引擎与内置预设测试 (M2 验收: 预设 1/2 可渲染, 9 预设全通过)."""
+"""模板引擎与内置预设测试 (M2 验收: 预设 1/2 可渲染, 10 预设全通过)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from bizlens.charts import BUILTIN_PRESETS, build_figure, seed_builtin_presets
 
 
 def test_seed_idempotent(stocked_repo):
-    assert seed_builtin_presets(stocked_repo) == 9
+    assert seed_builtin_presets(stocked_repo) == 10
     assert seed_builtin_presets(stocked_repo) == 0
-    assert len(stocked_repo.preset_list()) == 9
+    assert len(stocked_repo.preset_list()) == 10
 
 
 def test_seed_upgrades_outdated_builtin(stocked_repo):
@@ -63,6 +63,9 @@ def test_preset2_fcf_vs_revenue(stocked_repo):
 
 
 def test_all_builtin_presets_render(stocked_repo):
+    from bizlens.charts import seed_builtin_mappings
+
+    seed_builtin_mappings(stocked_repo)
     seed_builtin_presets(stocked_repo)
     for name, config in BUILTIN_PRESETS:
         if config.get("module") == "multi_compare":

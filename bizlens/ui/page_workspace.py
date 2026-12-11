@@ -26,7 +26,7 @@ from bizlens.ui.common import (
 _FREQ_LABELS = {"D": "日", "W-FRI": "周(周五)", "M": "月", "Q": "季"}
 _AXIS_LABELS = {"left": "左轴", "right": "右轴"}
 _STYLE_LABELS = {"line": "线", "bar": "柱", "area": "面积"}
-_CATEGORY_LABELS = {"quotes": "行情估值", "financial": "财务科目", "metric": "计算指标", "segment": "主营构成"}
+_CATEGORY_LABELS = {"quotes": "行情估值", "financial": "财务科目", "metric": "计算指标", "segment": "主营构成", "group": "合并科目"}
 _MAX_SLOTS = 4
 
 
@@ -142,7 +142,7 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
     config = slot["config"]
     existing = {f"{sp['category']}:{sp['name']}": sp for sp in config.get("series", [])}
     specs: list[dict] = []
-    for cat in ("quotes", "financial", "metric", "segment"):
+    for cat in ("quotes", "financial", "metric", "segment", "group"):
         current = [sp["name"] for sp in config.get("series", []) if sp["category"] == cat]
         sel = st.multiselect(
             _CATEGORY_LABELS[cat], catalog.get(cat, []), default=current,
@@ -251,6 +251,22 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
     if editing and not is_module:
         with st.container(border=True):
             _config_panel(repo, code, i, slot)
+
+    # FR-19 科目结构图: 分组编辑器 (拖拽合并科目, 方案可保存复用)
+    if config.get("module") == "structure_bar":
+        ge_open = st.session_state.get(f"ws_ge_edit_{i}", False)
+        if st.button(
+            "✅ 完成分组编辑" if ge_open else "✏️ 编辑分组 (拖拽合并科目)",
+            key=f"ws_ge_btn_{i}",
+        ):
+            if ge_open:
+                st.session_state.pop(f"ge_{i}", None)  # 关闭即弃编辑态, 槽位配置已同步
+            st.session_state[f"ws_ge_edit_{i}"] = not ge_open
+            st.rerun()
+        if ge_open:
+            from bizlens.ui.group_editor import render_group_editor
+
+            render_group_editor(repo, code, i, slot)
 
     # PE/PS 估值模块: 估值线口径 / 统计窗口 可选 (FR-16 配置化)
     if config.get("module") in ("pe_valuation", "ps_valuation"):

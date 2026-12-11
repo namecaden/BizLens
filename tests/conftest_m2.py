@@ -48,6 +48,14 @@ def stocked_repo(engine):
             {"period": p, "statement_type": "balance", "item_name": "TOTAL_ASSETS", "value": 1000.0},
             {"period": p, "statement_type": "balance", "item_name": "TOTAL_LIABILITIES", "value": 600.0},
             {"period": p, "statement_type": "balance", "item_name": "TOTAL_EQUITY", "value": 400.0},
+            # FR-19 叶子科目 (合并方案测试用)
+            {"period": p, "statement_type": "balance", "item_name": "MONETARYFUNDS", "value": 200.0},
+            {"period": p, "statement_type": "balance", "item_name": "INVENTORY", "value": 150.0},
+            {"period": p, "statement_type": "balance", "item_name": "SHORT_LOAN", "value": 100.0},
+            {"period": p, "statement_type": "balance", "item_name": "LONG_LOAN", "value": 200.0},
+            {"period": p, "statement_type": "balance", "item_name": "ACCOUNTS_PAYABLE", "value": 180.0},
+            {"period": p, "statement_type": "balance", "item_name": "TAX_PAYABLE", "value": 20.0},
+            {"period": p, "statement_type": "balance", "item_name": "MONETARYFUNDS_YOY", "value": 5.0},
         ]
     repo.upsert_financial_items("600900", fin)
 

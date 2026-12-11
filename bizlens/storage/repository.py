@@ -20,6 +20,7 @@ from bizlens.storage.models import (
     ChartPreset,
     FetchLog,
     FinancialItem,
+    ItemMapping,
     MarketQuote,
     Stock,
     Watchlist,
@@ -182,6 +183,71 @@ class Repository:
             if p.builtin:
                 raise ValueError(f"内置预设 '{name}' 不可删除")
             s.execute(delete(ChartPreset).where(ChartPreset.id == p.id))
+            return True
+
+    # ------------------------------------------------------------------
+    # 科目合并方案 (FR-19)
+    # ------------------------------------------------------------------
+    def mapping_save(
+        self, name: str, statement_type: str, config: dict, builtin: bool = False
+    ) -> None:
+        """保存合并方案 (同名覆盖). builtin 方案不可被用户覆盖."""
+        from bizlens.series.grouping import validate_mapping
+
+        validate_mapping(config, statement_type)
+        with self._session_factory() as s, s.begin():
+            existing = s.scalar(select(ItemMapping).where(ItemMapping.name == name))
+            if existing is not None:
+                if existing.builtin and not builtin:
+                    raise ValueError(f"内置方案 '{name}' 不可覆盖, 请另存为新名称")
+                existing.statement_type = statement_type
+                existing.config = json.dumps(config, ensure_ascii=False)
+                existing.updated_at = datetime.utcnow()
+            else:
+                s.add(
+                    ItemMapping(
+                        name=name,
+                        statement_type=statement_type,
+                        config=json.dumps(config, ensure_ascii=False),
+                        builtin=int(builtin),
+                    )
+                )
+
+    def mapping_get(self, name: str) -> dict | None:
+        with self._session_factory() as s:
+            m = s.scalar(select(ItemMapping).where(ItemMapping.name == name))
+            if m is None:
+                return None
+            return {
+                "name": m.name,
+                "statement_type": m.statement_type,
+                "config": json.loads(m.config),
+                "builtin": bool(m.builtin),
+            }
+
+    def mapping_list(self, statement_type: str | None = None) -> list[dict]:
+        with self._session_factory() as s:
+            stmt = select(ItemMapping).order_by(ItemMapping.builtin.desc(), ItemMapping.id)
+            if statement_type is not None:
+                stmt = stmt.where(ItemMapping.statement_type == statement_type)
+            return [
+                {
+                    "name": m.name,
+                    "statement_type": m.statement_type,
+                    "config": json.loads(m.config),
+                    "builtin": bool(m.builtin),
+                }
+                for m in s.scalars(stmt)
+            ]
+
+    def mapping_delete(self, name: str) -> bool:
+        with self._session_factory() as s, s.begin():
+            m = s.scalar(select(ItemMapping).where(ItemMapping.name == name))
+            if m is None:
+                return False
+            if m.builtin:
+                raise ValueError(f"内置方案 '{name}' 不可删除")
+            s.execute(delete(ItemMapping).where(ItemMapping.id == m.id))
             return True
 
     # ------------------------------------------------------------------

@@ -287,9 +287,79 @@ def multi_compare(
     return fig
 
 
+def structure_bar(
+    repo: Repository,
+    code: str,
+    config: dict,
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
+    codes: list[str] | None = None,
+) -> go.Figure:
+    """FR-19 科目结构分析: 合并分组堆叠柱, hover 柱段显示成员科目.
+
+    config 二选一:
+    - mapping: 已保存方案名 (方案含 statement_type 与 groups)
+    - groups + statement: 内联分组 (编辑器实时预览用, 未保存)
+    支持 range / exclude (FR-17).
+    """
+    from bizlens.series.grouping import STATEMENT_LABELS, aggregate
+
+    if "groups" in config:
+        statement = config.get("statement", "balance")
+        groups = config["groups"]
+        source_label = "内联分组"
+    else:
+        mapping_name = config.get("mapping")
+        if not mapping_name:
+            raise ValueError("科目结构图缺少 mapping (方案名) 或 groups (内联分组)")
+        m = repo.mapping_get(mapping_name)
+        if m is None:
+            raise ValueError(f"合并方案不存在: {mapping_name}")
+        statement, groups = m["statement_type"], m["config"]["groups"]
+        source_label = mapping_name
+
+    df, _warnings = aggregate(repo, code, statement, groups)
+    if df.empty:
+        raise ValueError(f"{code} 在该方案下无数据可聚合 (科目均缺失?)")
+    # 季频窗口语义: 报告期与窗口相交即保留 (与 get_series 一致)
+    period_starts = df.index - pd.DateOffset(months=3) + pd.Timedelta(days=1)
+    mask = pd.Series(True, index=df.index)
+    if start is not None:
+        mask &= df.index >= start
+    if end is not None:
+        mask &= period_starts <= end
+    df = df[mask]
+    for r in config.get("exclude") or []:
+        lo = pd.Timestamp(r["start"]) if r.get("start") else pd.Timestamp.min
+        hi = pd.Timestamp(r["end"]) if r.get("end") else pd.Timestamp.max
+        df = df[~((df.index >= lo) & (df.index <= hi))]
+    if df.empty:
+        raise ValueError(f"{code} 范围/屏蔽后无科目结构数据")
+
+    fig = go.Figure()
+    for g in groups:
+        name = g["name"]
+        if name not in df.columns:
+            continue
+        members = "、".join(g["items"])
+        fig.add_trace(go.Bar(
+            x=df.index, y=df[name].values, name=name,
+            customdata=[members] * len(df),
+            hovertemplate="%{x|%Y-%m-%d}<br>%{fullData.name}: %{y:,.0f}<br>含: %{customdata}<extra></extra>",
+        ))
+    fig.update_layout(
+        title=config.get("title") or f"{code} {STATEMENT_LABELS.get(statement, statement)}结构 · {source_label}",
+        barmode="stack", template="plotly_white", height=420,
+        yaxis_title="金额 (元)", hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    return fig
+
+
 MODULE_BUILDERS = {
     "pe_valuation": pe_valuation,
     "ps_valuation": ps_valuation,
     "segments_composition": segments_composition,
     "multi_compare": multi_compare,
+    "structure_bar": structure_bar,
 }

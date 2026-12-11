@@ -44,12 +44,12 @@ def test_workspace_layout(repo):
 
 
 def test_migration_0001_to_0002(tmp_path):
-    """开发期 schema 变更: 旧库(0001) 自动升级到 0002."""
+    """开发期 schema 变更: 旧库(0001) 自动升级到最新."""
     db_url = f"sqlite:///{tmp_path / 'old.db'}"
     command.upgrade(_alembic_config(db_url), "0001")
     assert current_revision(db_url) == "0001"
     ensure_schema(db_url)
-    assert current_revision(db_url) == "0002"
+    assert current_revision(db_url) == "0003"
     repo = Repository(make_engine(db_url))
     repo.preset_save("升级后模板", {"series": []})  # 新表可用
     assert repo.preset_get("升级后模板") is not None
@@ -65,5 +65,6 @@ def test_cli_init_seeds_presets(cli_env):
     assert result.exit_code == 0, result.output
     assert "内置图表预设" in result.output
     repo = Repository(make_engine(f"sqlite:///{cli_env / 'data' / 'bizlens.db'}"))
-    assert len(repo.preset_list()) == 9
+    assert len(repo.preset_list()) == 10
+    assert len(repo.mapping_list()) == 1  # 内置合并方案同步播种
     repo.engine.dispose()
