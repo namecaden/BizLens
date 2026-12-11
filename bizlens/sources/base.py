@@ -28,7 +28,8 @@ class DataSource(Protocol):
         ...
 
     def quotes(self, code: str) -> list[Row]:
-        """行情估值行: trade_date/close/pe/pe_ttm/pb/dv_ratio/total_mv."""
+        """行情估值行: trade_date/close/pe/pe_ttm/pb/dv_ratio(TTM%)/total_mv
+        + 量价 open/high/low/volume(手)/amount(元)/turnover_rate(%)."""
         ...
 
     def segments(self, code: str) -> list[Row]:

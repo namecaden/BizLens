@@ -92,7 +92,8 @@ _METHODS = [
      "**适用**: 成熟高分红公司 (水电/银行/高速公路), 类债券配置的核心锚; "
      "与无风险利率比较 (股息率 > 国债收益率 + 风险溢价 → 有吸引力)。\n\n"
      "**陷阱**: ① 分红可持续性看派息率与自由现金流, 一次性高分红不可外推; "
-     "② 股价大跌推高的股息率可能是价值陷阱; ③ BizLens 分红数据暂未收录 (dv_ratio 全空, M4 评估)。"),
+     "② 股价大跌推高的股息率可能是价值陷阱; ③ BizLens 股息率为自算 TTM 口径 "
+     "(近365天除息的每股分红÷现价, 含中期+年度多次分红), 工作台行情序列 dv_ratio 可直接叠图。"),
     ("DCF 现金流折现",
      "**公式**: 企业价值 = Σ 未来自由现金流 ÷ (1+WACC)^t + 终值折现\n\n"
      "**适用**: 现金流可预测性强的公司 (水电/消费/公用事业); 是 '绝对估值' 的理论基准。\n\n"
@@ -156,10 +157,13 @@ def _live_snapshot(repo) -> None:
                 row[label] = f"{cur:.2f}"
                 row[f"{label}分位"] = f"{(s < cur).mean() * 100:.0f}%"
         rows.append(row)
+        dv = get_series(repo, code, "quotes", "dv_ratio", freq="D").dropna()
+        row["股息率TTM"] = f"{float(dv.iloc[-1]):.2f}%" if not dv.empty else "—"
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     st.caption(
         "分位 = 历史交易日中低于当前值的比例 (全历史, 剔除负值); 数据截至库内最新交易日。"
         "负 PE/PB 显示为 — (无估值意义)。PS 为自算 point-in-time 口径。"
+        "股息率为自算 TTM 口径 (近365天分红÷现价), 越高越有吸引力 (与倍数方向相反)。"
     )
 
 

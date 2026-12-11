@@ -66,7 +66,7 @@ def test_unknown_category_field_freq(stocked_repo):
     with pytest.raises(ValueError):
         get_series(stocked_repo, "600900", "unknown", "x")
     with pytest.raises(ValueError):
-        get_series(stocked_repo, "600900", "quotes", "volume")
+        get_series(stocked_repo, "600900", "quotes", "not_a_field")
     with pytest.raises(ValueError):
         get_series(stocked_repo, "600900", "quotes", "close", freq="Y")
 

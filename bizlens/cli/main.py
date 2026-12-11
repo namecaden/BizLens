@@ -1,4 +1,4 @@
-"""BizLens CLI: init / status / add / remove / list / fetch / sync / ui.
+"""BizLens CLI: init / status / add / remove / list / fetch / sync / export / ui.
 
 CLI = 数据的搬运工 (FR-08), 不含分析类命令.
 """
@@ -173,10 +173,59 @@ def sync(
 
 
 @app.command()
+def export(
+    dest: Optional[str] = typer.Option(None, "--dest", help="快照输出路径 (默认 data/export/bizlens_日期.db)"),
+    csv: bool = typer.Option(False, "--csv", help="同时导出三张数据表 CSV (快照同名目录)"),
+) -> None:
+    """数据 export (M4): SQLite 在线备份快照, 换机拷贝即用; 可选附 CSV.
+
+    使用 sqlite3 backup API, WAL 模式下也能得到一致快照 (无需停 UI).
+    """
+    import sqlite3
+    from datetime import date
+    from pathlib import Path
+
+    import pandas as pd
+
+    settings = load_settings()
+    if not settings.db_path.exists():
+        typer.echo("⚠️ 数据库不存在, 请先运行: bizlens init")
+        raise typer.Exit(code=1)
+    ensure_schema(settings.db_url)  # 快照前先迁移到最新 schema, 保证换机即用
+    target = Path(dest) if dest else settings.data_dir / "export" / f"bizlens_{date.today():%Y%m%d}.db"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    src = sqlite3.connect(str(settings.db_path))
+    dst = sqlite3.connect(str(target))
+    try:
+        with dst:
+            src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+    snap_repo = Repository(make_engine(f"sqlite:///{target}"))
+    summary = snap_repo.summary()
+    typer.echo(f"✅ 快照已导出: {target}")
+    typer.echo("   数据量: " + ", ".join(f"{k}={v}" for k, v in summary["counts"].items()))
+    typer.echo("   换机使用: 拷贝该文件到新机器 data/bizlens.db (或改 config.toml data_dir)")
+    if csv:
+        csv_dir = target.with_suffix("")
+        csv_dir.mkdir(parents=True, exist_ok=True)
+        for table in ("financial_items", "market_quotes", "business_segments"):
+            df = pd.read_sql(f"SELECT * FROM {table}", snap_repo.engine)
+            out = csv_dir / f"{table}.csv"
+            df.to_csv(out, index=False, encoding="utf-8-sig")
+            typer.echo(f"   CSV: {out} ({len(df)} 行)")
+    snap_repo.engine.dispose()
+
+
+@app.command()
 def ui() -> None:
-    """启动 Streamlit UI (数据管理 / 四图工作台 / 报告导出)."""
+    """启动 Streamlit UI (数据管理 / 四图工作台 / 报告导出 / 估值备忘录), 自动打开浏览器."""
     import subprocess
     import sys
+    import threading
+    import webbrowser
     from pathlib import Path
 
     settings = load_settings()
@@ -186,7 +235,11 @@ def ui() -> None:
     app_path = Path(__file__).resolve().parent.parent / "ui" / "app.py"
     env = dict(os.environ)
     env["BIZLENS_DATA_DIR"] = str(settings.data_dir.resolve())
-    typer.echo(f"🚀 启动 UI: http://localhost:{settings.ui_port} (Ctrl+C 退出)")
+    url = f"http://localhost:{settings.ui_port}"
+    typer.echo(f"🚀 启动 UI: {url} (自动打开浏览器, Ctrl+C 退出)")
+    timer = threading.Timer(2.0, webbrowser.open, args=(url,))
+    timer.daemon = True
+    timer.start()
     raise typer.Exit(
         subprocess.call(
             [sys.executable, "-m", "streamlit", "run", str(app_path),

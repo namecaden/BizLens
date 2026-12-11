@@ -43,11 +43,13 @@ def stocked_repo(engine):
             {"period": p, "statement_type": "income", "item_name": "OPERATE_INCOME", "value": rev},
             {"period": p, "statement_type": "income", "item_name": "OPERATE_COST", "value": rev * 0.6},
             {"period": p, "statement_type": "income", "item_name": "NETPROFIT", "value": rev * 0.2},
+            {"period": p, "statement_type": "income", "item_name": "PARENT_NETPROFIT", "value": rev * 0.18},
             {"period": p, "statement_type": "cashflow", "item_name": "NETCASH_OPERATE", "value": 50.0},
             {"period": p, "statement_type": "cashflow", "item_name": "CONSTRUCT_LONG_ASSET", "value": 20.0},
             {"period": p, "statement_type": "balance", "item_name": "TOTAL_ASSETS", "value": 1000.0},
             {"period": p, "statement_type": "balance", "item_name": "TOTAL_LIABILITIES", "value": 600.0},
             {"period": p, "statement_type": "balance", "item_name": "TOTAL_EQUITY", "value": 400.0},
+            {"period": p, "statement_type": "balance", "item_name": "TOTAL_PARENT_EQUITY", "value": 380.0},
             # FR-19 叶子科目 (合并方案测试用)
             {"period": p, "statement_type": "balance", "item_name": "MONETARYFUNDS", "value": 200.0},
             {"period": p, "statement_type": "balance", "item_name": "INVENTORY", "value": 150.0},

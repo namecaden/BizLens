@@ -80,5 +80,11 @@ def cli_env(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture
+def ui_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIZLENS_DATA_DIR", str(tmp_path / "data"))
+    return tmp_path
+
+
 # M2 fixtures (带假数据的仓储)
 from tests.conftest_m2 import stocked_repo  # noqa: E402,F401

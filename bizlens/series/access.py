@@ -17,7 +17,10 @@ from sqlalchemy import select
 from bizlens.storage.models import BusinessSegment, FinancialItem, MarketQuote
 from bizlens.storage.repository import Repository
 
-QUOTE_FIELDS = ("close", "pe", "pe_ttm", "pb", "dv_ratio", "total_mv")
+QUOTE_FIELDS = (
+    "close", "pe", "pe_ttm", "pb", "dv_ratio", "total_mv",
+    "open", "high", "low", "volume", "amount", "turnover_rate",
+)
 
 _FREQ_ALIASES = {"D": "D", "W": "W-FRI", "W-FRI": "W-FRI", "M": "ME", "ME": "ME", "Q": "QE", "QE": "QE"}
 _RESAMPLE_RULE = {"W-FRI": "W-FRI", "ME": "ME", "QE": "QE"}

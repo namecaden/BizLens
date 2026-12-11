@@ -97,3 +97,23 @@ def company_has_data(repo: Repository, code: str) -> bool:
     if cov is None:
         return False
     return bool(cov["financial_coverage"][1] or cov["quotes_coverage"][1])
+
+
+# 金融行业估值提示 (M4): 行业字段优先, 名称关键词兜底 (个股信息接口行业可能为空)
+_FINANCIAL_HINTS: tuple[tuple[str, str], ...] = (
+    ("银行", "银行股: PE 受拨备调节影响、PS 无意义 (营收口径特殊)。建议以 **PB + 股息率TTM** 为估值锚, 详见「估值备忘录」。"),
+    ("保险", "保险股: 利润受投资收益波动影响大, PE 参考性弱。建议以 **PB** 为主锚 (内含价值 EV 数据暂未收录), 详见「估值备忘录」。"),
+    ("证券", "券商股: 盈利随市场周期大幅波动, PE 易失真。建议以 **PB** 为估值锚, 详见「估值备忘录」。"),
+)
+
+
+def valuation_hint(repo: Repository, code: str) -> str | None:
+    """金融类公司 → 估值口径提示文案; 非金融返回 None."""
+    stock = repo.stock_get(code)
+    if stock is None:
+        return None
+    text = f"{stock.industry} {stock.name}"
+    for keyword, hint in _FINANCIAL_HINTS:
+        if keyword in text:
+            return hint
+    return None

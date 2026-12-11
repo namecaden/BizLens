@@ -28,9 +28,12 @@ def fetch_and_store(
             hint = getattr(source, "stock_name_hint", lambda c: None)(code)
             if hint and (stock is None or not stock.name):
                 repo.stock_upsert(code, name=hint)
+        notes = getattr(source, "pop_notes", lambda: [])()
+        message = f"fetched {len(rows)} rows"
+        if notes:
+            message += "; " + "; ".join(notes)
         repo.fetch_log_record(
-            code, data_type, source.name, "success", added, updated,
-            f"fetched {len(rows)} rows",
+            code, data_type, source.name, "success", added, updated, message,
         )
         return added, updated
     except Exception as exc:

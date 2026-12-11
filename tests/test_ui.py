@@ -13,12 +13,6 @@ from bizlens.storage.repository import Repository
 APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
 
 
-@pytest.fixture
-def ui_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("BIZLENS_DATA_DIR", str(tmp_path / "data"))
-    return tmp_path
-
-
 def _seed_file_db(ui_env):
     from bizlens.ui.common import init_db
 

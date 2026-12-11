@@ -21,12 +21,19 @@ from bizlens.ui.common import (
     get_repo,
     resolve_ui_range,
     setup_metrics,
+    valuation_hint,
 )
 
 _FREQ_LABELS = {"D": "日", "W-FRI": "周(周五)", "M": "月", "Q": "季"}
 _AXIS_LABELS = {"left": "左轴", "right": "右轴"}
 _STYLE_LABELS = {"line": "线", "bar": "柱", "area": "面积"}
 _CATEGORY_LABELS = {"quotes": "行情估值", "financial": "财务科目", "metric": "计算指标", "segment": "主营构成", "group": "合并科目"}
+_QUOTE_LABELS = {
+    "close": "收盘价", "pe": "PE(静)", "pe_ttm": "PE(TTM)", "pb": "PB",
+    "dv_ratio": "股息率TTM(%)", "total_mv": "总市值",
+    "open": "开盘价", "high": "最高价", "low": "最低价",
+    "volume": "成交量(手)", "amount": "成交额(元)", "turnover_rate": "换手率(%)",
+}
 _MAX_SLOTS = 4
 
 
@@ -64,6 +71,9 @@ def _top_bar(repo) -> tuple[str, tuple]:
 
     if not company_has_data(repo, code):
         st.warning(f"{opts[code]} 暂无数据 → 到「数据管理」页一键同步")
+    hint = valuation_hint(repo, code)
+    if hint:
+        st.info(f"💡 {hint}")
     return code, (start, end)
 
 
@@ -146,6 +156,7 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
         current = [sp["name"] for sp in config.get("series", []) if sp["category"] == cat]
         sel = st.multiselect(
             _CATEGORY_LABELS[cat], catalog.get(cat, []), default=current,
+            format_func=(lambda n: _QUOTE_LABELS.get(n, n)) if cat == "quotes" else (lambda n: n),
             key=f"ws_{i}_sel_{cat}",
         )
         for name in sel:
@@ -153,7 +164,7 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
             old = existing.get(sid, {})
             default_freq = old.get("freq", "D" if cat == "quotes" else "Q")
             c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
-            c1.caption(name)
+            c1.caption(_QUOTE_LABELS.get(name, name) if cat == "quotes" else name)
             freq = c2.selectbox(
                 "频率", list(_FREQ_LABELS), index=list(_FREQ_LABELS).index(default_freq),
                 format_func=lambda f: _FREQ_LABELS[f],

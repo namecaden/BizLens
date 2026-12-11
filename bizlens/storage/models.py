@@ -78,8 +78,15 @@ class MarketQuote(Base):
     pe: Mapped[float | None] = mapped_column(Float, nullable=True)
     pe_ttm: Mapped[float | None] = mapped_column(Float, nullable=True)
     pb: Mapped[float | None] = mapped_column(Float, nullable=True)
-    dv_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dv_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)  # 股息率TTM(%), 分红明细自算
     total_mv: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 量价字段 (0004, 东财日线): 成交量单位手, 成交额元, 换手率%
+    open: Mapped[float | None] = mapped_column(Float, nullable=True)
+    high: Mapped[float | None] = mapped_column(Float, nullable=True)
+    low: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volume: Mapped[float | None] = mapped_column(Float, nullable=True)
+    amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    turnover_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     source: Mapped[str] = mapped_column(String(16), default="akshare")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 

@@ -23,7 +23,10 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
 }
 OPTIONAL_FIELDS: dict[str, tuple[str, ...]] = {
     "financial": (),
-    "quotes": ("close", "pe", "pe_ttm", "pb", "dv_ratio", "total_mv"),
+    "quotes": (
+        "close", "pe", "pe_ttm", "pb", "dv_ratio", "total_mv",
+        "open", "high", "low", "volume", "amount", "turnover_rate",
+    ),
     "segments": ("revenue", "revenue_ratio"),
 }
 
@@ -42,8 +45,14 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "pe": ("pe", "市盈率", "PE静", "PE(静)", "市盈率静"),
     "pe_ttm": ("pe_ttm", "市盈率TTM", "PE(TTM)", "PE_TTM"),
     "pb": ("pb", "市净率", "PB"),
-    "dv_ratio": ("dv_ratio", "股息率"),
+    "dv_ratio": ("dv_ratio", "股息率", "股息率TTM"),
     "total_mv": ("total_mv", "总市值", "市值"),
+    "open": ("open", "开盘价", "开盘"),
+    "high": ("high", "最高价", "最高"),
+    "low": ("low", "最低价", "最低"),
+    "volume": ("volume", "成交量", "成交量(手)"),
+    "amount": ("amount", "成交额", "成交额(元)"),
+    "turnover_rate": ("turnover_rate", "换手率", "换手率(%)"),
 }
 
 _STATEMENT_ALIASES = {

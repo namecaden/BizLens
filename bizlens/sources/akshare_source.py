@@ -4,8 +4,12 @@
 已验证 akshare 1.18.88:
 - 财报: stock_{balance_sheet,profit_sheet,cash_flow_sheet}_by_report_em (东财, 宽表)
 - 估值: stock_value_em (东财, 含收盘价/PE静/PE TTM/PB/总市值)
+- 量价: stock_zh_a_hist (东财日线, OHLC/成交量/成交额/换手率, M4 补齐)
+- 分红: stock_fhps_detail_em (东财分红明细, 自算 TTM 股息率, M4 补齐)
 - 主营构成: stock_zygc_em (东财)
 - 个股信息: stock_individual_info_em (东财, 偶发连接重置, 依赖重试)
+
+量价/分红为补充数据: 抓取失败不阻塞估值主数据, 失败原因记入 pop_notes() → 同步日志.
 """
 
 from __future__ import annotations
@@ -80,6 +84,43 @@ def melt_financial(df: pd.DataFrame, statement_type: str) -> list[Row]:
     return rows
 
 
+def dividend_events(df: pd.DataFrame) -> list[tuple[pd.Timestamp, float]]:
+    """分红明细 → [(除权除息日, 每股现金分红元含税)], 仅取已实施分配.
+
+    东财 '现金分红-现金分红比例' 为每 10 股派息额, 除 10 得每股.
+    未实施 (预案/董事会通过) 的分红不计入股息率.
+    """
+    events: list[tuple[pd.Timestamp, float]] = []
+    for record in df.to_dict("records"):
+        ex = record.get("除权除息日")
+        ratio = _to_float(record.get("现金分红-现金分红比例"))
+        progress = str(record.get("方案进度") or "")
+        if ex is None or pd.isna(ex) or ratio is None or ratio <= 0:
+            continue
+        if "实施" not in progress:
+            continue
+        events.append((pd.Timestamp(str(ex)[:10]), ratio / 10.0))
+    return sorted(events)
+
+
+def dv_ttm_series(closes: pd.Series, events: list[tuple[pd.Timestamp, float]]) -> pd.Series:
+    """股息率 TTM (%) = 近 365 天除息的每股分红之和 / 当日收盘价 × 100.
+
+    滚动窗口 (date-365, date], 与主流行情软件 dv_ttm 口径一致;
+    一年多次分红 (中期+年度) 自动累加; 无分红公司为 0.
+    """
+    if closes.empty:
+        return pd.Series(dtype=float)
+    closes = closes.sort_index()
+    start = closes.index.min() - pd.Timedelta(days=365)
+    daily = pd.Series(0.0, index=pd.date_range(start, closes.index.max(), freq="D"))
+    for ex, per_share in events:
+        if daily.index.min() <= ex <= daily.index.max():
+            daily.loc[ex] += per_share
+    ttm = daily.rolling("365D").sum()
+    return (ttm.reindex(closes.index) / closes * 100.0).astype(float)
+
+
 class AkshareSource:
     name = "akshare"
 
@@ -87,15 +128,22 @@ class AkshareSource:
         self.interval = interval
         self.retries = retries
         self._name_hints: dict[str, str] = {}
+        self._notes: list[str] = []
+
+    def pop_notes(self) -> list[str]:
+        """取出并清空补充数据抓取警告 (管线写入同步日志)."""
+        notes, self._notes = self._notes, []
+        return notes
 
     def stock_name_hint(self, code: str) -> str | None:
         """财报中附带的公司简称 (个股信息接口不可用时的名称兜底)."""
         return self._name_hints.get(code)
 
-    def _call(self, func: Callable, **kwargs: Any) -> pd.DataFrame:
-        """限速 + 重试."""
+    def _call(self, func: Callable, retries: int | None = None, **kwargs: Any) -> pd.DataFrame:
+        """限速 + 重试 (补充数据接口可加重试次数)."""
+        attempts = (self.retries if retries is None else retries) + 1
         last_exc: Exception | None = None
-        for attempt in range(self.retries + 1):
+        for attempt in range(attempts):
             time.sleep(self.interval)
             try:
                 return func(**kwargs)
@@ -126,6 +174,7 @@ class AkshareSource:
         return rows
 
     def quotes(self, code: str) -> list[Row]:
+        """估值主数据 (stock_value_em) + 量价/股息率补充 (失败不阻塞)."""
         df = self._call(ak.stock_value_em, symbol=code)
         rows: list[Row] = []
         for record in df.to_dict("records"):
@@ -136,11 +185,58 @@ class AkshareSource:
                     "pe": _to_float(record.get("PE(静)")),
                     "pe_ttm": _to_float(record.get("PE(TTM)")),
                     "pb": _to_float(record.get("市净率")),
-                    "dv_ratio": None,  # 东财估值接口不含股息率, 留空
+                    "dv_ratio": None,
                     "total_mv": _to_float(record.get("总市值")),
+                    "open": None, "high": None, "low": None,
+                    "volume": None, "amount": None, "turnover_rate": None,
                 }
             )
+        if not rows:
+            return rows
+        self._supplement_volume(code, rows)
+        self._supplement_dividend(code, rows)
         return rows
+
+    def _supplement_volume(self, code: str, rows: list[Row]) -> None:
+        """东财日线补 OHLC/成交量(手)/成交额(元)/换手率(%), 与主数据同窗口."""
+        try:
+            start = min(r["trade_date"] for r in rows).replace("-", "")
+            end = pd.Timestamp.today().strftime("%Y%m%d")
+            hist = self._call(
+                ak.stock_zh_a_hist, retries=self.retries + 2, symbol=code, period="daily",
+                start_date=start, end_date=end, adjust="",
+            )
+            by_date = {
+                str(rec["日期"])[:10]: {
+                    "open": _to_float(rec.get("开盘")),
+                    "high": _to_float(rec.get("最高")),
+                    "low": _to_float(rec.get("最低")),
+                    "volume": _to_float(rec.get("成交量")),
+                    "amount": _to_float(rec.get("成交额")),
+                    "turnover_rate": _to_float(rec.get("换手率")),
+                }
+                for rec in hist.to_dict("records")
+            }
+            for r in rows:
+                extra = by_date.get(r["trade_date"])
+                if extra:
+                    r.update(extra)
+        except Exception as exc:  # noqa: BLE001 - 补充数据失败不阻塞主数据
+            self._notes.append(f"量价补充失败: {str(exc)[:80]}")
+
+    def _supplement_dividend(self, code: str, rows: list[Row]) -> None:
+        """分红明细自算 TTM 股息率 (%), 填充 dv_ratio."""
+        try:
+            fhps = self._call(ak.stock_fhps_detail_em, retries=self.retries + 1, symbol=code)
+            events = dividend_events(fhps)
+            closes = pd.Series(
+                {pd.Timestamp(r["trade_date"]): r["close"] for r in rows}, dtype=float
+            )
+            dv = dv_ttm_series(closes, events)
+            for r in rows:
+                r["dv_ratio"] = _to_float(dv.get(pd.Timestamp(r["trade_date"])))
+        except Exception as exc:  # noqa: BLE001
+            self._notes.append(f"股息率补充失败: {str(exc)[:80]}")
 
     def segments(self, code: str) -> list[Row]:
         symbol = market_prefix(code) + code

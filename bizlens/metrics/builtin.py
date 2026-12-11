@@ -48,6 +48,23 @@ def roe(ctx: MetricContext) -> pd.Series:
     return ctx.get("income", "NETPROFIT") / ctx.get("balance", "TOTAL_EQUITY") * 100.0
 
 
+@register_metric("roe_parent_annual", "ROE(归母年化)", "%")
+def roe_parent_annual(ctx: MetricContext) -> pd.Series:
+    """归母净利年化 / 期末归母权益.
+
+    累计利润年化系数: Q1×4, 中报×2, Q3×4/3, 年报×1 ——
+    消除累计口径下 Q1 与年报直接对比的失真 (M4).
+    """
+    profit = ctx.get("income", "PARENT_NETPROFIT")
+    equity = ctx.get("balance", "TOTAL_PARENT_EQUITY")
+    if profit.empty:
+        return profit
+    factor = pd.Series(profit.index.month, index=profit.index).map(
+        {3: 4.0, 6: 2.0, 9: 4.0 / 3.0, 12: 1.0}
+    )
+    return profit * factor / equity * 100.0
+
+
 @register_metric("fcf", "自由现金流", "元")
 def fcf(ctx: MetricContext) -> pd.Series:
     """FCF = 经营现金流净额 - 购建长期资产现金支出."""
