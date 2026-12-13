@@ -1,0 +1,234 @@
+# BizLens 问题梳理（v1.7 试用反馈）
+
+> **用途**：记录 2026-12-13 在本机（Windows 11 + Python 3.12.10）从零安装并实测 5 家公司后发现的全部问题，供后续迭代修复。
+> **本文档只记录问题与建议，不包含代码修改**。
+> **AI Declaration**: This document was generated with AI assistance.
+
+## 测试环境与数据
+
+| 项目 | 值 |
+|---|---|
+| 系统 | Windows 11（PowerShell 5.1，控制台代码页 GBK/936） |
+| Python | 3.12.10（官方安装包，`py -3.12`） |
+| 依赖 | `pip install -e ".[dev,ui]"`，其中 **akshare 锁 1.18.88** |
+| 数据 | 600036 招商银行 / 600519 贵州茅台 / 603605 珀莱雅 / 002594 比亚迪 / 600900 长江电力 |
+| 规模 | `financial_items=103929`、`market_quotes=10850`、`business_segments=1000`、`chart_presets=10` |
+| 测试 | `pytest -q` → **127 passed**（锁定 akshare 1.18.88 后） |
+
+## 优先级总览
+
+| 编号 | 问题 | 类型 | 严重度 |
+|---|---|---|---|
+| [ENV-2](#env-2) | 子进程无法写 `%LOCALAPPDATA%` 导致 `sync` 财报全部失败 | 环境 + 可加固 | **高** |
+| [ENV-3](#env-3) | akshare 新版把 `stock_zh_a_hist` 改名为 `stock_zh_a_hist_em` | 兼容性 | **高** |
+| [UI-5](#ui-5) | 营收按季度画的是**累计值**，锯齿状无趋势 | 数据口径 | **高** |
+| [UI-6](#ui-6) | 自由现金流同样是累计口径，锯齿状 | 数据口径 | **高** |
+| [UI-7](#ui-7) | 图内「换模板 / 关闭」点了不生效 | Bug | **高** |
+| [UI-8](#ui-8) | 切换页面残留上一页的图表 UI | Bug | **中** |
+| [UI-1](#ui-1) | PE 图应只保留 PE(TTM) 一条 | 展示口径 | **中** |
+| [UI-2](#ui-2) | PS 图同上 | 展示口径 | **中** |
+| [UI-3](#ui-3) | 缺少 PB 估值图 | 功能缺失 | **中** |
+| [UI-4](#ui-4) | 分位线/标准差选择应为多选框，可任意组合 | 交互 | **中** |
+| [FEAT-1](#feat-1) | 任意序列组合 + 数据处理管线 | 新功能 | **中** |
+| [ENV-4](#env-4) | GBK 控制台 emoji 崩溃（`UnicodeEncodeError`） | 兼容性 | 低 |
+| [ENV-5](#env-5) | Python 3.14 不可用（无 cp314 wheel） | 文档/依赖 | 低 |
+| [ENV-1](#env-1) | 工作区 ACL 缺 `WRITE_OWNER`（环境侧，非项目缺陷） | 环境 | 低 |
+
+---
+
+## 一、安装与环境问题
+
+### ENV-1
+**问题**：工作区目录缺少 `WRITE_OWNER`，导致自动化环境里所有命令直接失败（`SetNamedSecurityInfoW failed (Win32 5)`）。
+**说明**：这是宿主环境问题，不是 BizLens 缺陷；已通过补全目录权限解决。
+**建议**：README 的「Windows 试用指南」可加一句：若在受限目录（如公司域控重定向目录）下建库失败，先把仓库放到用户可写目录（如 `D:\code\`）。
+
+### ENV-2
+**问题（高）**：`bizlens sync` 的 **financial 全部失败**，报：
+
+```
+(sqlite3.OperationalError) unable to open database file
+[SQL: INSERT INTO financial_items ...]
+```
+
+**根因**：财报一次写入 2 万+ 行，SQLite 处理大语句时需要**临时文件**；而当前进程的系统临时目录不可写。
+最小复现（不涉及本项目的业务逻辑）：
+
+```python
+# 进程 TEMP 指向不可写目录时
+import os, tempfile
+open(os.path.join(os.environ["TEMP"], "t.txt"), "w")   # PermissionError / 拒绝访问
+tempfile.gettempdir()                                   # 回退到当前工作目录
+```
+
+**连锁症状**（同一根因，遇到时可一起判断）：
+- `python -m venv` 的 `ensurepip` 失败（`chmod` 拒绝对临时目录下的目录操作）
+- pip / uv 无法创建 `%LOCALAPPDATA%` 下的缓存（`Failed to initialize cache ... os error 5`）
+- Python 官方安装器静默安装返回 **`0x80070005`（拒绝访问）**，且不写任何安装日志
+- SQLite `unable to open database file`
+
+**当前规避**（不改代码）：
+
+```bat
+set TMP=<可写目录>
+set TEMP=<可写目录>
+```
+
+设置后同一份数据一次性写入 25432 行成功，验证有效。
+
+**建议修复（代码侧，提高健壮性）**：
+1. `bizlens/storage/db.py` 的连接事件里加 `PRAGMA temp_store=MEMORY`（小语句走内存，避免依赖系统 TEMP）；
+2. 启动时探测 `tempfile.gettempdir()` 是否可写，不可写则回退到 `settings.data_dir`（并给 `SQLITE_TMPDIR`/`TMP` 兜底）；
+3. `bizlens sync` 把这类错误从「每家公司一条失败」升级为**启动前预检 + 一条明确提示**，避免用户误以为东财接口抖动。
+
+### ENV-3
+**问题（高）**：akshare 1.20+ 把 `stock_zh_a_hist` 改名为 `stock_zh_a_hist_em`，项目仍调用旧名：
+
+```
+AttributeError: module 'akshare' has no attribute 'stock_zh_a_hist'
+```
+
+**影响**：量价抓取失败、`test_m4.py` 的 2 个用例 error（monkeypatch 目标不存在）。
+**定位**：`bizlens/sources/akshare_source.py:206`；受影响用例 `tests/test_m4.py::test_quotes_supplements`、`tests/test_m4.py::test_quotes_supplement_failure_not_blocking`。
+**当前规避**：锁 `akshare==1.18.88`（源码注释里声明「已验证」的版本），全部测试通过。
+**建议修复**：
+
+```python
+_hist = getattr(ak, "stock_zh_a_hist", None) or ak.stock_zh_a_hist_em  # 新旧名兼容
+```
+
+并同步调整测试的 monkeypatch 目标；`pyproject.toml` 的 `akshare>=1.14` 建议加上已验证区间（如 `>=1.14,<1.19` 或直接给下限+兼容层）。
+
+### ENV-4
+**问题**：GBK 控制台下 `bizlens init` 直接崩溃：
+
+```
+UnicodeEncodeError: 'gbk' codec can't encode character '\u2705'
+```
+
+**定位**：`bizlens/cli/main.py` 中大量 `typer.echo("✅ …")`（如 `:45`、`:97`、`:100`、`:165`）。
+**当前规避**：`set PYTHONUTF8=1`（或 `PYTHONIOENCODING=utf-8`）。
+**建议**：入口处 `sys.stdout.reconfigure(encoding="utf-8", errors="replace")`，或改用不带 emoji 的 ASCII 前缀。
+
+### ENV-5
+**问题**：机器上只有 Python 3.14 时，`pip install -e ".[dev,ui]"` 长时间无输出（CPU 占满）、最终可能失败：部分依赖尚无 cp314 预编译轮子，pip 在版本回溯上打转。
+**建议**：`pyproject.toml` 增加 `requires-python = ">=3.10,<3.14"`，或在 README 明确「推荐 3.12」；同时把「依赖安装慢」与「解析回溯」区分说明（用 `pip -v` 可看出是解析而非下载）。
+
+### ENV-6
+**问题**：`pip install` 观察到两种「看起来像卡死」的现象：① 下载进度条被关闭时长时间无输出；② 解析器回溯时 CPU 高但无日志。
+**建议**：README/`bizlens` 文档里推荐 `uv`（本次最终用 `uv pip install` 完成安装，速度快一个量级）；或提供 `requirements.lock`。
+
+---
+
+## 二、图表与 UI 问题
+
+### UI-1
+**问题**：PE 估值图上有 **3 条线**：收盘价（左轴）、PE(TTM)、PE(静)（右轴）。用户只需要**一条 PE(TTM)**——PE(静) 与收盘价对估值判断是干扰。
+**定位**：`bizlens/charts/modules.py:118-132`（取数+画三条线）、`:144-145`（双轴标题）。
+**期望**：单轴、单序列 PE(TTM) + 参考线；如需对照，PE(静) 改为可选开关（默认关）。
+**建议**：`config` 增加 `show_static` / `show_price` 布尔项，默认 false；标题与轴标题随之简化。
+
+### UI-2
+**问题**：PS 估值图同样带收盘价（`modules.py:165-179`），应只保留 PS(TTM)。
+**期望/建议**：同 UI-1。
+
+### UI-3
+**问题**：**没有 PB 估值图**。内置模板只有「PE估值分析」「市销率估值分析」（`bizlens/charts/presets.py:77-78`），而银行/保险/券商恰恰应以 PB 为主锚（项目自己的「估值备忘录」也这么说）。
+**期望**：新增 `pb_valuation` 模块 + 内置模板，口径同 PS：`PB(TTM) = 总市值 / 归母净资产`（数据已具备：`market_quotes.total_mv` + `balance.TOTAL_PARENT_EQUITY`），并复用同一套分位/σ 参考线。
+**定位建议**：`bizlens/charts/modules.py` 新增模块，注册处见 `charts/__init__.py` / `charts/engine.py` 的模块表；预设加一行。
+
+### UI-4
+**问题**：估值参考线目前是**单选**（"分位带+均值±1σ" / "仅分位带" / "仅均值±1σ"），无法只要 25 分位或只要 75 分位，也无法自由组合 25/50/75 与 ±1σ。
+**定位**：`bizlens/ui/page_workspace.py:283-298`（`selectbox`）；`bizlens/charts/modules.py:71-93`（`_valuation_bands` 只认 `quantile|sigma|both` 三值）。
+**期望**：多选框形式，例如：
+
+```
+☑ 25 分位   ☑ 50 分位   ☑ 75 分位   ☐ 均值 +1σ   ☐ 均值 -1σ
+```
+
+**建议**：`config` 从 `bands: str` 迁移为 `bands: {"p25": true, "p50": true, "p75": true, "sigma_up": false, "sigma_dn": false}`，同时**兼容旧的字符串值**（模板/工作台已落库，需迁移或读时归一化）。
+
+### UI-5
+**问题（高）**：价格与营收放一起看不出趋势。总市值用当期值是对的，但**营业收入画的是财报累计值**（Q1、H1、Q3、年报逐级累加，年初归零），所以曲线是周期性锯齿，没有趋势含义。
+**定位**：`bizlens/series/access.py:118-135` 的 `_resample` 对季频只做 `.last()`/`.ffill()`，没有 TTM 转换；财报科目原始口径为累计（东财宽表）。
+**期望**：营收（以及所有利润表/现金流量表的**流量类**科目）在季度频率下使用 **TTM**：
+
+```
+TTM = 本期累计 + 上年年报 − 上年同期累计     # Q4 即年报
+```
+
+正好是项目里 `ps_ttm_series`（`charts/modules.py:31-67`）已经用过的公式，可直接抽成公共函数复用。
+**建议**：
+1. 在 `series/access.py` 增加 `to_ttm(s)` 变换 + `get_series(..., transform="ttm")`；
+2. 财务科目默认 `transform="ttm"`（存量类科目如总资产、净资产保持原值）；
+3. UI 的「频率=季」时自动提示口径（TTM / 单季 / 累计）。
+
+### UI-6
+**问题（高）**：自由现金流与营收同样的锯齿问题。`fcf` 指标是 `NETCASH_OPERATE − CONSTRUCT_LONG_ASSET`，两项都是**累计口径**，直接画就是年内递增、跨年归零的锯齿。
+**定位**：`bizlens/metrics/builtin.py:68-71`。
+**期望**：FCF 也走 TTM（或单季）口径，给出可读的现金流趋势；柱状图 + TTM 折线是常见组合。
+**建议**：与 UI-5 共用同一套 `to_ttm` 变换，不要在每个指标里各写一遍。
+
+### UI-7
+**问题（高）**：图内「换模板」下拉与「× 关闭」按钮**点了不生效**——换不了、也关不掉。
+**定位**：`bizlens/ui/page_workspace.py:320-332`（`selectbox`/`button` + `_load_preset_into_slot` + `st.rerun()`）；组件 key 形如 `ws_{i}_sel_{cat}`、`ws_{i}_bands`、`ws_{i}_switch_{i}`。
+**最可能原因**：Streamlit 的 widget 状态**以 key 为准**。`_load_preset_into_slot` 换了 `slot["config"]` 之后，旧 key 里残留的值仍然覆盖新模板的默认值；关闭槽位时 key 也没有清理，重新加载会读到上一次的勾选。于是「保存的数据变了、界面没变」。
+**建议**：
+1. 给每个槽位加一个 `epoch`（每次加载模板/关闭时 +1），key 变成 `ws_{i}_{epoch}_...`，天然隔离旧状态；
+2. 或在 `_load_preset_into_slot` / 关闭时显式 `st.session_state.pop(key, None)`；
+3. 关闭按钮改为「清空配置 + 重置相关 key」，并补一个确认（避免误删工作台布局）。
+
+### UI-8
+**问题**：在「数据管理 / 分析工作台 / 报告导出 / 估值备忘录」之间切换时，页面内容不会完整替换，会**残留上一页的图表 UI**。
+**定位**：`bizlens/ui/app.py:15-42`（`st.sidebar.radio` + 分支渲染）。
+**最可能原因**：各页面复用同名 widget key / 图表元素 key（`st.plotly_chart(..., key=f"ws_fig_{i}")`），切页后旧元素未被替换或状态串页。
+**建议**：
+1. 页面级 key 前缀（`data_*` / `ws_*` / `report_*`），确保跨页不重名；
+2. 图表容器显式清空（占位符 + 每次重建），或改用 `st.container` 隔离；
+3. 切页时清理本页 session 状态（例如记录 `st.session_state.page`，变化时清空页面专属 key）。
+
+---
+
+## 三、功能增强
+
+### FEAT-1
+**需求**：可以**任意组合「某公司的某个数据 + 某些数据」**成图，并在图上叠加相应的数据处理。
+
+**现状**：已有「自由叠图」（`bizlens/ui/page_workspace.py:150-186`），支持按类别勾选任意序列、每序列独立频率（日/周/月/季）、左右轴、线/柱/面积，以及整体归一化（起点=100）。缺的是**数据处理管线**和**跨公司混搭**。
+
+**期望能力**：
+1. **序列级变换**（每条序列独立选择）：
+   - 口径：TTM / 单季 / 累计 / 同比(YoY) / 环比(QoQ)
+   - 平滑：MA(n) / 指数平滑
+   - 形态：归一化(起点=100) / 对数 / 差分 / 累计
+   - 极值：分位裁剪（winsorize）
+2. **多公司叠加**：同一张图里放不同公司的同一指标（对比用）；
+3. **左右轴自动建议**：量纲差异大时提示归一化或改轴；
+4. **配置可保存**：现有「保存为模板」应能保存上述变换（`config.series[*].transform`）。
+
+**实现建议**：把变换做成纯函数注册表（`bizlens/series/transforms.py`：`ttm / yoy / qoq / ma / normalize / log / diff / cumsum`），`get_series` 增加 `transforms: list[str]` 参数并按顺序应用；UI 用 `multiselect` 选择变换链，配置随模板落库。这样 UI-5/UI-6 也一并解决。
+
+---
+
+## 四、已确认可用（不是问题）
+
+- 安装：Python 3.12 + `uv pip install -e ".[dev,ui]"` 可行，**127 tests passed**
+- 数据：5 家公司的财报/行情/主营构成全部同步成功（财报 10.4 万行、行情 1.08 万行）
+- `bizlens init / add / status / sync / ui` 均正常
+- UI 在 `http://localhost:8501` 可访问（`/_stcore/health` = ok），四页面路由存在
+
+## 五、复现命令（Windows）
+
+```bat
+cd /d <repo>
+python -m venv .venv
+.venv\Scripts\uv.exe pip install -e ".[dev,ui]" --index-url https://pypi.tuna.tsinghua.edu.cn/simple
+.venv\Scripts\python.exe -m pytest -q
+
+.venv\Scripts\bizlens.exe init
+.venv\Scripts\bizlens.exe add 600036 600519 603605 002594 600900
+.venv\Scripts\bizlens.exe sync
+.venv\Scripts\bizlens.exe ui
+```
+
+> 若遇到 ENV-2，先设置 `TMP` / `TEMP` 到可写目录再执行 `sync`。
