@@ -6,7 +6,7 @@ import pytest
 from alembic import command
 
 from bizlens.storage.db import make_engine
-from bizlens.storage.migrate import _alembic_config, current_revision, ensure_schema
+from bizlens.storage.migrate import _alembic_config, current_revision, ensure_schema, head_revision
 from bizlens.storage.repository import Repository
 
 
@@ -49,7 +49,7 @@ def test_migration_0001_to_0002(tmp_path):
     command.upgrade(_alembic_config(db_url), "0001")
     assert current_revision(db_url) == "0001"
     ensure_schema(db_url)
-    assert current_revision(db_url) == "0004"
+    assert current_revision(db_url) == head_revision()
     repo = Repository(make_engine(db_url))
     repo.preset_save("升级后模板", {"series": []})  # 新表可用
     assert repo.preset_get("升级后模板") is not None

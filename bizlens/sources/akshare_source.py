@@ -261,3 +261,54 @@ class AkshareSource:
                 }
             )
         return rows
+
+    def filings(self, code: str, start: str | None = None, end: str | None = None) -> list[Row]:
+        """巨潮资讯财报公告清单 (年报/半年报/一季报/三季报).
+
+        best-effort: 单类失败记 note 继续; 全部失败记 note 返回空 (不阻塞其他数据).
+        过滤摘要/英文版/已取消, 只留完整原件; PDF 直链由详情链接推导.
+        """
+        from bizlens.filings import REPORT_TYPES, is_full_report, parse_filing_period, pdf_url_from_detail
+
+        today = pd.Timestamp.today().normalize()
+        end = end or today.strftime("%Y%m%d")
+        start = start or (today - pd.DateOffset(years=8)).strftime("%Y%m%d")
+        rows: list[Row] = []
+        ok_categories = 0
+        for report_type, category in REPORT_TYPES.items():
+            try:
+                df = self._call(
+                    ak.stock_zh_a_disclosure_report_cninfo,
+                    symbol=code, market="沪深京", category=category,
+                    start_date=start, end_date=end,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._notes.append(f"财报清单{category}抓取失败: {str(exc)[:80]}")
+                continue
+            ok_categories += 1
+            for record in df.to_dict("records"):
+                title = str(record["公告标题"])
+                if not is_full_report(title):
+                    continue
+                period = parse_filing_period(title, report_type)
+                if period is None:
+                    continue
+                detail_url = str(record["公告链接"])
+                try:
+                    aid, pdf_url = pdf_url_from_detail(detail_url)
+                except (KeyError, IndexError):
+                    continue
+                rows.append(
+                    {
+                        "announcement_id": aid,
+                        "report_type": report_type,
+                        "period": period,
+                        "title": title,
+                        "announce_date": str(record["公告时间"])[:10],
+                        "detail_url": detail_url,
+                        "pdf_url": pdf_url,
+                    }
+                )
+        if ok_categories == 0:
+            self._notes.append("财报清单抓取失败(全部分类), 不阻塞其他数据")
+        return rows

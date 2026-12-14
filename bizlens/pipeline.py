@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import pandas as pd
+
 from bizlens.sources.base import DataSource
 from bizlens.storage.repository import Repository
 
-DATA_TYPES = ("financial", "quotes", "segments")
+DATA_TYPES = ("financial", "quotes", "segments", "filings")
 
 
 def fetch_and_store(
@@ -15,11 +17,19 @@ def fetch_and_store(
     if data_type not in DATA_TYPES:
         raise ValueError(f"未知数据类型: {data_type}, 可选: {DATA_TYPES}")
     try:
-        rows = getattr(source, data_type)(code)
+        kwargs: dict = {}
+        if data_type == "filings":
+            # 增量: 库内最新披露日起 (当日重抓, 按公告ID幂等); 首次近8年
+            latest = repo.filing_latest_announce(code)
+            today = pd.Timestamp.today().normalize()
+            start = latest.replace("-", "") if latest else (today - pd.DateOffset(years=8)).strftime("%Y%m%d")
+            kwargs = {"start": start, "end": today.strftime("%Y%m%d")}
+        rows = getattr(source, data_type)(code, **kwargs)
         upsert = {
             "financial": repo.upsert_financial_items,
             "quotes": repo.upsert_quotes,
             "segments": repo.upsert_segments,
+            "filings": repo.upsert_filings,
         }[data_type]
         added, updated = upsert(code, rows)
         if data_type == "financial":

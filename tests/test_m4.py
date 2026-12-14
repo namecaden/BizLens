@@ -137,14 +137,14 @@ def test_migration_0003_to_0004(tmp_path):
     from alembic import command
 
     from bizlens.storage.db import make_engine
-    from bizlens.storage.migrate import _alembic_config, current_revision, ensure_schema
+    from bizlens.storage.migrate import _alembic_config, current_revision, ensure_schema, head_revision
     from bizlens.storage.repository import Repository
 
     db_url = f"sqlite:///{tmp_path / 'old.db'}"
     command.upgrade(_alembic_config(db_url), "0003")
     assert current_revision(db_url) == "0003"
     ensure_schema(db_url)
-    assert current_revision(db_url) == "0004"
+    assert current_revision(db_url) == head_revision()
     repo = Repository(make_engine(db_url))
     repo.upsert_quotes("600900", [
         {"trade_date": "2024-07-10", "close": 20.0, "dv_ratio": 5.0,

@@ -16,6 +16,7 @@ from bizlens.ui.common import db_ready, sidebar_status  # noqa: E402
 _PAGE_KEY_PREFIXES: dict[str, tuple[str, ...]] = {
     "📦 数据管理": ("add_", "imp_", "map_"),
     "📈 分析工作台": ("ws_", "ge_", "tpl_"),
+    "📑 财报原件": ("fr_",),
     "📄 报告导出": ("rp_",),
     "📚 估值备忘录": (),
 }
@@ -35,7 +36,7 @@ def _cleanup_page_state(prev_page: str | None) -> None:
 st.sidebar.title("BizLens 🔍")
 page = st.sidebar.radio(
     "导航",
-    ["📦 数据管理", "📈 分析工作台", "📄 报告导出", "📚 估值备忘录"],
+    ["📦 数据管理", "📈 分析工作台", "📑 财报原件", "📄 报告导出", "📚 估值备忘录"],
     label_visibility="collapsed",
 )
 prev_page = st.session_state.get("_page")
@@ -56,6 +57,10 @@ if page == "📦 数据管理":
     render()
 elif page == "📈 分析工作台":
     from bizlens.ui.page_workspace import render
+
+    render()
+elif page == "📑 财报原件":
+    from bizlens.ui.page_filings import render
 
     render()
 elif page == "📚 估值备忘录":

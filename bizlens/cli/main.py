@@ -152,7 +152,7 @@ def list_() -> None:
 @app.command()
 def fetch(
     code: str,
-    type_: str = typer.Option("all", "--type", help="financial / quotes / segments / all"),
+    type_: str = typer.Option("all", "--type", help="financial / quotes / segments / filings / all"),
 ) -> None:
     """抓取指定公司数据 (可指定类型)."""
     settings = load_settings()

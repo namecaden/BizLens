@@ -149,6 +149,32 @@ class ItemMapping(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class ReportFiling(Base):
+    """财报原件公告 (巨潮资讯): (代码, 公告ID) 唯一.
+
+    PDF 原件不入 .db, 缓存于 data/reports/{code}/ (local_path 相对 data_dir);
+    元数据随 .db 迁移, 换机后按 pdf_url 按需重新下载.
+    """
+
+    __tablename__ = "report_filings"
+    __table_args__ = (UniqueConstraint("code", "announcement_id", name="uq_report_filing"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(10), index=True)
+    announcement_id: Mapped[str] = mapped_column(String(32))
+    report_type: Mapped[str] = mapped_column(String(16))  # annual / interim / q1 / q3
+    period: Mapped[str] = mapped_column(String(10))  # 报告期 ISO, 如 2023-12-31
+    title: Mapped[str] = mapped_column(String(256))
+    announce_date: Mapped[str] = mapped_column(String(10))  # 披露日 ISO
+    detail_url: Mapped[str] = mapped_column(String(512))  # 巨潮详情页
+    pdf_url: Mapped[str] = mapped_column(String(512))  # static.cninfo.com.cn 直链
+    local_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    downloaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="akshare")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class FetchLog(Base):
     """同步/导入记录."""
 
@@ -156,7 +182,7 @@ class FetchLog(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(10), index=True)
-    data_type: Mapped[str] = mapped_column(String(20))  # financial / quotes / segments
+    data_type: Mapped[str] = mapped_column(String(20))  # financial / quotes / segments / filings
     source: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(10))  # success / failed
     rows_added: Mapped[int] = mapped_column(Integer, default=0)

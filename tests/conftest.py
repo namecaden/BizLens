@@ -17,7 +17,7 @@ class FakeSource:
 
     def __init__(self, fail: bool = False):
         self.fail = fail
-        self.calls: list[tuple[str, str]] = []
+        self.calls: list[tuple] = []
 
     def stock_info(self, code: str) -> StockInfo:
         self.calls.append(("stock_info", code))
@@ -53,6 +53,18 @@ class FakeSource:
         return [
             {"period": "2024-12-31", "classify_type": "按行业分类", "segment_name": "水电",
              "revenue": 80.0, "revenue_ratio": 0.8},
+        ]
+
+    def filings(self, code: str, start: str | None = None, end: str | None = None) -> list[dict]:
+        self.calls.append(("filings", code, start, end))
+        if self.fail:
+            raise ConnectionError("fake network down")
+        return [
+            {"announcement_id": "1219403503", "report_type": "annual", "period": "2023-12-31",
+             "title": f"公司{code}2023年度报告", "announce_date": "2024-03-26",
+             "detail_url": "http://www.cninfo.com.cn/new/disclosure/detail?stockCode=600900"
+                           "&announcementId=1219403503&orgId=gssh0600900&announcementTime=2024-03-26",
+             "pdf_url": "http://static.cninfo.com.cn/finalpage/2024-03-26/1219403503.PDF"},
         ]
 
 

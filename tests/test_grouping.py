@@ -157,14 +157,14 @@ def test_migration_0002_to_0003(tmp_path):
     from alembic import command
 
     from bizlens.storage.db import make_engine
-    from bizlens.storage.migrate import _alembic_config, current_revision, ensure_schema
+    from bizlens.storage.migrate import _alembic_config, current_revision, ensure_schema, head_revision
     from bizlens.storage.repository import Repository
 
     db_url = f"sqlite:///{tmp_path / 'old.db'}"
     command.upgrade(_alembic_config(db_url), "0002")
     assert current_revision(db_url) == "0002"
     ensure_schema(db_url)
-    assert current_revision(db_url) == "0004"
+    assert current_revision(db_url) == head_revision()
     repo = Repository(make_engine(db_url))
     repo.mapping_save("升级后方案", "balance", {"groups": _GROUPS})
     assert repo.mapping_get("升级后方案") is not None

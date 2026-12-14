@@ -35,3 +35,8 @@ class DataSource(Protocol):
     def segments(self, code: str) -> list[Row]:
         """主营构成行: period/classify_type/segment_name/revenue/revenue_ratio."""
         ...
+
+    def filings(self, code: str, start: str | None = None, end: str | None = None) -> list[Row]:
+        """财报原件公告行: announcement_id/report_type/period/title/announce_date/
+        detail_url/pdf_url. start/end 为 YYYYMMDD (缺省近8年→今天)."""
+        ...

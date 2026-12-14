@@ -64,7 +64,7 @@
 | FR-06 | 业务分析 | 包含主营构成/分业务营收拆分（akshare 主营构成接口），与财务指标联动展示 | M2 |
 | FR-07 | 图表小模块 | 每个图表 = 独立小模块，统一接口 `数据 → plotly Figure`；注册表管理；**UI 实时渲染交互式 HTML**；❌ 静态 PNG，❌ CLI 出图；图表模块全部重新构造 | M2 |
 | FR-08 | CLI 模式（纯数据管理） | 命令集见第 4 节；❌ 不含分析类命令 | M1 ✅ |
-| FR-09 | Streamlit UI | 页面与交互详见第 8 节：① 数据管理页 ② **四图工作台**（FR-15）③ 报告导出（M3）④ 估值备忘录（FR-18） | M3 |
+| FR-09 | Streamlit UI | 页面与交互详见第 8 节：① 数据管理页 ② **四图工作台**（FR-15）③ **财报原件**（FR-21，v1.9）④ 报告导出（M3）⑤ 估值备忘录（FR-18） | M3 |
 | FR-10 | 分析报告导出 | **Markdown 格式**，单公司分析报告（指标 + 统计 + 图表引用 + 主营构成） | M3 |
 | FR-11 | 一键部署与同步 | CLI：`init` 建库 → `add` 管理清单 → `sync` 增量更新；UI 数据管理页同等能力 | M1 ✅ |
 | FR-12 | 自定义指标扩展 | 指标注册表：a) `bizlens/metrics/custom/` Python 函数 + 装饰器注册；b) `config.toml` 表达式（限已有字段四则运算）；自定义指标自动进入 UI 序列选择器与统计卡片 | M2 |
@@ -76,6 +76,7 @@
 | FR-18 | **估值备忘录页** | 第 4 个 UI 页面，备忘录形式供查阅：① **公司类型速查**：10 类公司（银行/保险/券商/水电公用/消费白马/制造周期/成长科技/地产/医药/多元控股）的首选/辅助估值锚 + 原因与陷阱 + BizLens 操作建议 ② **估值方法手册**：PE/PS/PB/PEG/EV-EBITDA/股息率/DCF/历史分位法，各含公式/适用/陷阱 ③ **实战注意事项**：周期股 PE 陷阱、右偏分布用分位带、估值时代切换用短窗口、TTM 追溯重述、PS point-in-time 等 8 条 ④ **关注清单实时速览**：PE(TTM)/PS(TTM)/PB 当前值 + 历史分位（负值显示 —）+ 股息率TTM（v1.7） | ✅ 已交付 |
 | FR-19 | **科目合并方案（拖拽分组）** | 现金/负债等科目繁多导致图表杂乱：① 图旁**拖拽分组面板**（streamlit-sortables 多容器拖拽，组件不可用/勾选时降级点选模式），科目拖入组桶即合并，组名自定义，点组名查看成员科目 ② 方案存 `item_mappings` 表（公司无关，随 .db 迁移），可保存/加载/重命名/删除，内置「负债结构示例」③ **虚拟聚合**：分析时按方案求和，原始数据不变；换公司直接套用同一方案，缺失科目按 0 并提示 ④ 防双重计算：合计项（TOTAL_*/*_BALANCE）禁入组、科目不跨组重复、*_YOY/全空/全零科目自动过滤 ⑤ 新图表模块「科目结构分析」（分组堆叠柱，hover 显示成员）+ 内置预设「资产负债结构」⑥ 合并科目进入自由叠图目录（category=group），描述统计/数据屏蔽自动生效 ⑦ 三表通用（balance/income/cashflow） | ✅ 已交付 |
 | FR-20 | **数据 export（换机快照）** | `bizlens export [--dest 路径] [--csv]`：SQLite 在线备份 API 生成一致快照（WAL 模式下无需停 UI），默认 `data/export/bizlens_日期.db`；快照前自动迁移到最新 schema；`--csv` 附财报/行情/主营三表 CSV（utf-8-sig，Excel 可直接打开）；换机拷贝快照即用（FR-04 场景 B 的规范入口） | ✅ 已交付 (v1.7) |
+| FR-21 | **财报原件模块** | 查看关注公司的财报原件（巨潮资讯官方披露，经 akshare `stock_zh_a_disclosure_report_cninfo`）：① 公告清单（年报/半年报/一季报/三季报）随 `sync`/`fetch --type filings` 增量抓取（首次近 8 年，之后从库内最新披露日起），best-effort 不阻塞主数据 ② 标题解析报告期，自动过滤摘要/英文版/已取消，只留完整原件 ③ 元数据存 `report_filings` 表（迁移 0005，按公告 ID 幂等 upsert，缓存字段不被同步覆盖）④ UI「📑 财报原件」页：公司/类型/年份筛选 → 选中报告「获取原件」按需下载 → **内嵌 PDF 预览** + 下载按钮 + 巨潮原文外链 ⑤ **PDF 不入 .db**，缓存 `data/reports/{code}/`（流式下载、Content-Type 校验、临时文件原子落盘），离线可看；只拷 .db 换机后按官方直链自动重新下载 | ✅ 已交付 (v1.9) |
 
 ### 内置预设框架（FR-16，10 个）
 
@@ -145,7 +146,7 @@ bizlens ui                   # 直接打开使用；清单/数据/模板/工作�
 | `bizlens init` | 一键建库 + 迁移到最新 schema + 播种内置预设/合并方案 |
 | `bizlens status` | 解析/检视数据库（只读）：版本、数据量、覆盖区间、最近同步 |
 | `bizlens add / remove / list` | 关注清单管理 |
-| `bizlens fetch 600900 [--type ...]` | 抓取指定公司（financial/quotes/segments） |
+| `bizlens fetch 600900 [--type ...]` | 抓取指定公司（financial/quotes/segments/filings，filings=财报原件公告清单 v1.9） |
 | `bizlens sync [--code ...]` | 增量更新清单内全部公司 |
 | `bizlens export [--dest ...] [--csv]` | 数据快照导出（FR-20，换机迁移；可选附 CSV） |
 | `bizlens ui` | 启动 Streamlit，自动打开浏览器（v1.7） |
@@ -186,10 +187,11 @@ BizLens/
 │   ├── metrics/       # 指标注册表 + custom/（FR-12）
 │   ├── series/        # get_series 统一取数 + 重采样/频率对齐（M2）
 │   ├── sources/       # akshare 适配器
-│   ├── storage/       # 仓储层 + ORM + Alembic 迁移（0002: chart_presets, 0003: item_mappings, 0004: 量价字段）
+│   ├── storage/       # 仓储层 + ORM + Alembic 迁移（0002: chart_presets, 0003: item_mappings, 0004: 量价字段, 0005: report_filings）
 │   ├── charts/        # 图表小模块 + 注册表 + 模板引擎(JSON配置→Figure)
+│   ├── filings.py     # 财报原件：标题解析/PDF直链推导/下载缓存（FR-21, v1.9）
 │   ├── cli/           # typer（纯数据管理）
-│   ├── ui/            # Streamlit：数据管理 / 四图工作台 / 报告
+│   ├── ui/            # Streamlit：数据管理 / 四图工作台 / 财报原件 / 报告 / 估值备忘录
 │   └── config.py
 ├── tests/  docs/  data/(gitignore)  output/(gitignore)
 ├── config.example.toml  pyproject.toml  README.md
@@ -207,6 +209,7 @@ BizLens/
 | `fetch_log` | 同步/导入记录 | 自增 id | M1 ✅ |
 | `chart_presets` | **图表模板 + 工作台布局**（type: chart/workspace；config JSON；builtin 标记；公司无关） | `(name, type)` | M2 迁移 0002 |
 | `item_mappings` | **科目合并方案**（statement_type；config JSON `{groups:[{name,items}]}`；builtin 标记；公司无关，虚拟聚合） | `name` | v1.6 迁移 0003 |
+| `report_filings` | **财报原件公告元数据**（类型/报告期/标题/披露日/巨潮详情页/PDF直链/本地缓存路径；PDF 原件不入 .db，缓存 `data/reports/{code}/`） | `(code, announcement_id)` | v1.9 迁移 0005 |
 
 ## 8. UI 设计稿（FR-09/14/15/16）
 

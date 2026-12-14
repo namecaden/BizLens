@@ -22,6 +22,7 @@ from bizlens.storage.models import (
     FinancialItem,
     ItemMapping,
     MarketQuote,
+    ReportFiling,
     Stock,
     Watchlist,
 )
@@ -31,6 +32,7 @@ Row = dict[str, Any]
 _FINANCIAL_KEYS = ("code", "period", "statement_type", "item_name")
 _QUOTE_KEYS = ("code", "trade_date")
 _SEGMENT_KEYS = ("code", "period", "classify_type", "segment_name")
+_FILING_KEYS = ("code", "announcement_id")
 
 
 class Repository:
@@ -89,6 +91,71 @@ class Repository:
 
     def upsert_segments(self, code: str, rows: list[Row]) -> tuple[int, int]:
         return self._upsert(BusinessSegment, _SEGMENT_KEYS, code, rows)
+
+    # ------------------------------------------------------------------
+    # 财报原件公告 (财报原件模块)
+    # ------------------------------------------------------------------
+    def upsert_filings(self, code: str, rows: list[Row]) -> tuple[int, int]:
+        """公告元数据 upsert. 缓存字段 (local_path 等) 不在源行中, 冲突时保留."""
+        return self._upsert(ReportFiling, _FILING_KEYS, code, rows)
+
+    def filings_list(self, code: str, report_type: str | None = None, year: str | None = None) -> list[dict]:
+        """公告清单 (报告期倒序); 可按类型/年份过滤."""
+        with self._session_factory() as s:
+            stmt = select(ReportFiling).where(ReportFiling.code == code)
+            if report_type:
+                stmt = stmt.where(ReportFiling.report_type == report_type)
+            if year:
+                stmt = stmt.where(ReportFiling.period.startswith(year))
+            stmt = stmt.order_by(ReportFiling.period.desc(), ReportFiling.announce_date.desc())
+            return [self._filing_dict(f) for f in s.scalars(stmt)]
+
+    def filing_get(self, code: str, announcement_id: str) -> dict | None:
+        with self._session_factory() as s:
+            f = s.scalar(
+                select(ReportFiling).where(
+                    ReportFiling.code == code, ReportFiling.announcement_id == announcement_id
+                )
+            )
+            return self._filing_dict(f) if f is not None else None
+
+    def filing_latest_announce(self, code: str) -> str | None:
+        """库内最新披露日 (增量抓取起点)."""
+        with self._session_factory() as s:
+            return s.scalar(
+                select(func.max(ReportFiling.announce_date)).where(ReportFiling.code == code)
+            )
+
+    def filing_mark_downloaded(
+        self, code: str, announcement_id: str, local_path: str | None, size_bytes: int | None
+    ) -> None:
+        with self._session_factory() as s, s.begin():
+            f = s.scalar(
+                select(ReportFiling).where(
+                    ReportFiling.code == code, ReportFiling.announcement_id == announcement_id
+                )
+            )
+            if f is None:
+                raise ValueError(f"公告不存在: {code}/{announcement_id}")
+            f.local_path = local_path
+            f.size_bytes = size_bytes
+            f.downloaded_at = datetime.utcnow()
+
+    @staticmethod
+    def _filing_dict(f: ReportFiling) -> dict:
+        return {
+            "announcement_id": f.announcement_id,
+            "code": f.code,
+            "report_type": f.report_type,
+            "period": f.period,
+            "title": f.title,
+            "announce_date": f.announce_date,
+            "detail_url": f.detail_url,
+            "pdf_url": f.pdf_url,
+            "local_path": f.local_path,
+            "size_bytes": f.size_bytes,
+            "downloaded_at": f.downloaded_at,
+        }
 
     def _upsert(self, model: type[Base], keys: tuple[str, ...], code: str, rows: list[Row]) -> tuple[int, int]:
         """批量 upsert, 返回 (新增条数, 更新条数). 同批内重复键以最后一条为准."""
@@ -296,6 +363,7 @@ class Repository:
                     ("financial_items", FinancialItem),
                     ("market_quotes", MarketQuote),
                     ("business_segments", BusinessSegment),
+                    ("report_filings", ReportFiling),
                     ("chart_presets", ChartPreset),
                     ("fetch_log", FetchLog),
                 ]
