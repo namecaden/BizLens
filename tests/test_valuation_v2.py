@@ -35,6 +35,22 @@ def test_pb_point_in_time(stocked_repo):
     assert pb2[pd.Timestamp("2024-04-30")] == pytest.approx(6e11 / 400.0)
 
 
+def test_pb_deducts_other_equity_tools(stocked_repo):
+    """市场口径: 归母净资产需扣除其他权益工具 (永续债/优先股), 与东财 pb 一致."""
+    pb_before = pb_parent_series(stocked_repo, "600900").dropna()
+    assert pb_before.iloc[0] == pytest.approx(5e11 / 380.0)
+    periods = [f"{y}-{md}" for y in (2023, 2024) for md in ("03-31", "06-30", "09-30", "12-31")]
+    stocked_repo.upsert_financial_items("600900", [
+        {"period": p, "statement_type": "balance",
+         "item_name": "OTHER_EQUITY_TOOL", "value": 80.0}
+        for p in periods
+    ])
+    pb_after = pb_parent_series(stocked_repo, "600900").dropna()
+    # 总市值逐日变化, 用比值验证: PB 应放大 380/300 倍
+    ratio = (pb_after / pb_before.reindex(pb_after.index)).dropna()
+    assert float((ratio - 380.0 / 300.0).abs().max()) < 1e-9
+
+
 def test_pb_valuation_render_and_bands(stocked_repo):
     fig = build_figure(stocked_repo, "600900", {"module": "pb_valuation"})
     assert [t.name for t in fig.data] == ["PB(归母)"]

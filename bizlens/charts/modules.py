@@ -228,12 +228,17 @@ def ps_valuation(
 
 
 def pb_parent_series(repo: Repository, code: str) -> pd.Series:
-    """日频 PB = 总市值 / 归母净资产 (point-in-time, 无未来函数, UI-3).
+    """日频 PB = 总市值 / (归母净资产 - 其他权益工具) (point-in-time, 无未来函数, UI-3).
 
+    市场标准口径 (东财/Wind 一致): 扣除永续债/优先股等其他权益工具 (OTHER_EQUITY_TOOL),
+    银行永续债规模大, 不扣除会显著低估 PB (招行实测 0.775 vs 市场 0.906).
     净资产为存量科目, 按法定披露截止日可用 (_report_deadline), 取最新已披露值;
     银行/保险/券商的主估值锚 (金融股 PE 易失真).
     """
     equity = financial_series(repo, code, "balance", "TOTAL_PARENT_EQUITY")
+    other = financial_series(repo, code, "balance", "OTHER_EQUITY_TOOL")
+    if not other.empty:
+        equity = equity - other.reindex(equity.index).fillna(0.0)
     avail = pd.Series({
         _report_deadline(p): float(v)
         for p, v in equity.sort_index().items() if pd.notna(v)
@@ -258,7 +263,7 @@ def pb_valuation(
 ) -> go.Figure:
     """PB 估值分析 (市净率, UI-3): 默认单轴单序列 PB(归母) + 参考线.
 
-    PB = 总市值 / 归母净资产, point-in-time 自算; 金融/重资产行业主锚.
+    PB = 总市值 / (归母净资产 - 其他权益工具), point-in-time 自算; 金融/重资产行业主锚.
     config 选项与 PE/PS 估值一致: show_price / bands / window / exclude.
     """
     pb = pb_parent_series(repo, code)
