@@ -39,7 +39,7 @@ def test_preset1_price_vs_revenue(stocked_repo):
     assert isinstance(fig, go.Figure)
     assert len(fig.data) == 2
     names = [t.name for t in fig.data]
-    assert "周五收盘价" in names and "营业收入(季)" in names
+    assert "周五收盘价" in names and "营业收入(TTM)" in names
     # 双 Y 轴
     assert fig.layout.yaxis2 is not None
     # 周频序列全部周五标签
@@ -57,7 +57,7 @@ def test_preset2_fcf_vs_revenue(stocked_repo):
     preset = stocked_repo.preset_get("自由现金流vs营收")
     fig = build_figure(stocked_repo, "600900", preset["config"])
     assert len(fig.data) == 2
-    fcf_trace = next(t for t in fig.data if t.name == "自由现金流(季)")
+    fcf_trace = next(t for t in fig.data if t.name == "自由现金流(TTM)")
     assert isinstance(fcf_trace, go.Bar)
     assert all(v == 30.0 for v in fcf_trace.y)
 

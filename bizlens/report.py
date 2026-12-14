@@ -17,10 +17,10 @@ from bizlens.storage.models import BusinessSegment
 from bizlens.storage.repository import Repository
 
 _METRIC_ROWS = [
-    ("营业收入(元)", "financial", "income.OPERATE_INCOME"),
-    ("净利润(元)", "financial", "income.NETPROFIT"),
-    ("经营现金流净额(元)", "financial", "cashflow.NETCASH_OPERATE"),
-    ("自由现金流(元)", "metric", "fcf"),
+    ("营业收入(TTM,元)", "financial", "income.OPERATE_INCOME"),
+    ("净利润(TTM,元)", "financial", "income.NETPROFIT"),
+    ("经营现金流净额(TTM,元)", "financial", "cashflow.NETCASH_OPERATE"),
+    ("自由现金流(TTM,元)", "metric", "fcf"),
     ("营收增速(同比%)", "metric", "revenue_growth"),
     ("净利润增速(同比%)", "metric", "profit_growth"),
     ("毛利率(%)", "metric", "gross_margin"),

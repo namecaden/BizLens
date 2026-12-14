@@ -201,6 +201,8 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
             )
             specs.append({"category": cat, "name": name, "freq": freq, "axis": axis, "style": style})
 
+    if any(sp.get("freq") == "Q" for sp in specs):
+        st.caption("口径: 季频下利润表/现金流量表流量科目与FCF默认 TTM(滚动四季), 资产负债表存量科目保持期末值")
     normalize = st.checkbox("归一化 (起点=100, 跨量纲对比)", value=bool(config.get("normalize", False)), key=_k(i, "norm"))
     slot["config"] = {**config, "series": specs, "normalize": normalize}
 

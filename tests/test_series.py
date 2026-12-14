@@ -29,11 +29,16 @@ def test_daily_to_monthly(stocked_repo):
 
 
 def test_quarterly_step_expansion(stocked_repo):
-    """季频营收 → 日频阶梯展开: 两个报告期之间值保持."""
+    """季频营收 → 日频阶梯展开: 默认 TTM 口径 (UI-5), 两个报告期之间值保持."""
     s = get_series(stocked_repo, "600900", "financial", "income.OPERATE_INCOME", freq="D")
-    assert s[pd.Timestamp("2024-06-30")] == 150.0  # 2024Q2 营收
-    assert s[pd.Timestamp("2024-08-15")] == 150.0  # 阶梯保持到下一期
-    assert s[pd.Timestamp("2024-09-30")] == 160.0
+    # TTM(2024Q2) = 150 + 130(2023年报) - 110(2023Q2) = 170
+    assert s[pd.Timestamp("2024-06-30")] == 170.0
+    assert s[pd.Timestamp("2024-08-15")] == 170.0  # 阶梯保持到下一期
+    assert s[pd.Timestamp("2024-09-30")] == 170.0
+    # 显式 transforms=[] → 原始累计口径
+    raw = get_series(stocked_repo, "600900", "financial", "income.OPERATE_INCOME",
+                     freq="D", transforms=[])
+    assert raw[pd.Timestamp("2024-06-30")] == 150.0
 
 
 def test_quarterly_to_weekly(stocked_repo):
@@ -53,7 +58,8 @@ def test_range_filter(stocked_repo):
 
 def test_financial_bare_name_and_ambiguity(stocked_repo):
     s = get_series(stocked_repo, "600900", "financial", "OPERATE_INCOME", freq="Q")
-    assert len(s) == 8
+    # 默认 TTM: 2023 Q1~Q3 缺上年基数 → NaN 剔除, 剩 2023 年报 + 2024 四季
+    assert len(s) == 5
     # 构造跨表同名科目 → 裸名应报错
     stocked_repo.upsert_financial_items("600900", [
         {"period": "2024-12-31", "statement_type": "balance", "item_name": "OPERATE_INCOME", "value": 1.0},

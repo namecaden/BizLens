@@ -31,21 +31,13 @@ def _pe_hline(fig: go.Figure, level: float, color: str, dash: str, label: str) -
 def ps_ttm_series(repo: Repository, code: str) -> pd.Series:
     """日频 PS(TTM) = 总市值 / TTM 营业收入 (point-in-time, 无未来函数).
 
-    TTM 营收 = 本期累计 + 上年年报 - 上年同期累计 (Q4 即年报).
+    TTM 营收 = 本期累计 + 上年年报 - 上年同期累计 (Q4 即年报), 复用 transforms.to_ttm.
     报告期按法定披露截止日才视为可用: Q1→4/30, 中报→8/31, Q3→10/31, 年报→次年4/30.
     """
+    from bizlens.series.transforms import to_ttm
+
     rev = financial_series(repo, code, "income", "OPERATE_INCOME")
-    ttm: dict[pd.Timestamp, float] = {}
-    for p, v in rev.sort_index().items():
-        if pd.isna(v):
-            continue
-        if p.month == 12:
-            ttm[p] = v
-        else:
-            pa = rev.get(pd.Timestamp(p.year - 1, 12, 31))
-            ps_ = rev.get(pd.Timestamp(p.year - 1, p.month, p.day))
-            if pa is not None and ps_ is not None and not pd.isna(pa) and not pd.isna(ps_):
-                ttm[p] = v + pa - ps_
+    ttm = to_ttm(rev).dropna().to_dict()
 
     def deadline(p: pd.Timestamp) -> pd.Timestamp:
         if p.month == 3:

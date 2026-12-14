@@ -151,6 +151,21 @@ def apply_exclude(s: pd.Series, excludes: list[dict] | None) -> pd.Series:
     return s[keep]
 
 
+def _financial_statement(repo: Repository, code: str, name: str) -> str:
+    """科目所属报表 (默认口径判定用): 'income.X' 直接取前缀, 裸名查库."""
+    if "." in name:
+        return name.split(".", 1)[0]
+    with repo._session_factory() as s:
+        statements = list(
+            s.scalars(
+                select(FinancialItem.statement_type)
+                .where(FinancialItem.code == code, FinancialItem.item_name == name)
+                .distinct()
+            )
+        )
+    return statements[0] if len(statements) == 1 else ""
+
+
 def get_series(
     repo: Repository,
     code: str,
@@ -159,26 +174,56 @@ def get_series(
     start: str | pd.Timestamp | None = None,
     end: str | pd.Timestamp | None = None,
     freq: str = "D",
+    transforms: list[str] | None = None,
 ) -> pd.Series:
-    """统一取数: category = quotes / financial / metric / segment / group."""
+    """统一取数: category = quotes / financial / metric / segment / group.
+
+    transforms (UI-5/6, FEAT-1):
+    - None: 自动默认口径 — 利润表/现金流量表流量科目与 fcf 默认 TTM, 存量保持原值;
+    - []:   强制原始口径 (累计);
+    - 显式列表: 按序应用变换链 (见 series/transforms.py).
+    口径类变换 (ttm/single_q/yoy/qoq) 在季频原生序列上、重采样展开之前应用.
+    """
+    from bizlens.series.transforms import QUARTERLY_ONLY, apply_transforms, default_transforms, parse_token
+
+    statement: str | None = None
+    metric: str | None = None
     if category == "quotes":
         s, native = _quotes_series(repo, code, name), "D"
     elif category == "financial":
         s, native = _financial_series_by_name(repo, code, name), "Q"
+        statement = _financial_statement(repo, code, name)
     elif category == "metric":
         from bizlens.metrics import compute_series  # 延迟导入避免循环
 
         s, native = compute_series(repo, code, name), "Q"
+        metric = name
     elif category == "segment":
         s, native = _segment_series(repo, code, name), "Q"
     elif category == "group":
         from bizlens.series.grouping import group_series
 
         s, native = group_series(repo, code, name), "Q"
+        mapping = repo.mapping_get(name.split(":", 1)[0])
+        statement = mapping["statement_type"] if mapping else None
     else:
         raise ValueError(f"未知数据类别: {category}")
 
+    if transforms is None:
+        transforms = default_transforms(statement=statement, metric=metric)
+    tokens = list(transforms)
+    for t in tokens:
+        parse_token(t)  # 提前校验, 未知变换明确报错
+    pre = [t for t in tokens if parse_token(t)[0] in QUARTERLY_ONLY]
+    post = [t for t in tokens if parse_token(t)[0] not in QUARTERLY_ONLY]
+    if pre:
+        if native != "Q":
+            raise ValueError("TTM/单季/同比/环比口径仅支持季频财务类序列 (financial/metric/segment/group)")
+        s = apply_transforms(s, pre)
+
     s = _resample(s, native, freq)
+    if post:
+        s = apply_transforms(s, post)
     if s.empty:
         return s
     target = _FREQ_ALIASES.get(freq)

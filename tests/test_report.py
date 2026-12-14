@@ -15,7 +15,7 @@ def test_report_full(stocked_repo):
     assert md.startswith("# 长江电力 (600900) 分析报告")
     assert "## 1. 数据覆盖" in md
     assert "## 2. 关键财务指标" in md
-    assert "自由现金流(元)" in md
+    assert "自由现金流(TTM,元)" in md
     assert "## 3. 估值统计" in md
     assert "PE(TTM)" in md
     assert "## 4. 主营构成" in md
@@ -28,7 +28,7 @@ def test_report_empty_company(repo):
     md = build_markdown_report(repo, "999999")
     assert "# 空公司 (999999) 分析报告" in md
     # 无数据 → 指标行显示 '-' 而非报错
-    assert "| 营业收入(元) | - | - |" in md
+    assert "| 营业收入(TTM,元) | - | - |" in md
 
 
 def test_report_no_presets(stocked_repo):
