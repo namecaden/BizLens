@@ -15,6 +15,7 @@ from bizlens.charts import build_figure
 from bizlens.core.statistics import describe
 from bizlens.series.access import apply_exclude, get_series, list_series
 from bizlens.ui.common import (
+    DEFAULT_RANGE_LABEL,
     RANGE_OPTIONS,
     company_has_data,
     company_options,
@@ -79,11 +80,17 @@ def _top_bar(repo) -> tuple[str, tuple]:
         st.stop()
     c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
     code = c1.selectbox("公司 (切换后四图联动)", list(opts), format_func=lambda c: opts[c], key="ws_code")
-    range_label = c2.selectbox("范围", list(RANGE_OPTIONS), key="ws_range")
+    # 旧会话可能残留已下架的范围选项 (如 近3年), 清理避免 selectbox 报错
+    if st.session_state.get("ws_range") not in RANGE_OPTIONS:
+        st.session_state.pop("ws_range", None)
+    range_label = c2.selectbox(
+        "范围", list(RANGE_OPTIONS), index=list(RANGE_OPTIONS).index(DEFAULT_RANGE_LABEL), key="ws_range",
+    )
     custom_start = custom_end = None
     if range_label == "自定义":
-        custom_start = c3.date_input("起", key="ws_start")
-        custom_end = c4.date_input("止", key="ws_end")
+        # value=None: 未填 = 开放边界, 不默认今天
+        custom_start = c3.date_input("起", value=None, key="ws_start")
+        custom_end = c4.date_input("止", value=None, key="ws_end")
     start, end = resolve_ui_range(range_label, custom_start, custom_end)
 
     with st.expander("💾 工作台保存 / 恢复 · 模板库管理"):
@@ -158,7 +165,7 @@ def _empty_slot(repo, i: int) -> None:
         key=f"ws_add_{i}", label_visibility="collapsed",
     )
     if pick == "✏️ 自由叠图 (空白)":
-        _slots()[i] = {"preset": None, "config": {"range": "all", "normalize": False, "series": []}}
+        _slots()[i] = {"preset": None, "config": {"normalize": False, "series": []}}
         st.session_state[f"ws_edit_{i}"] = True
         _bump_epoch(i)
         st.rerun()
@@ -370,7 +377,8 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         if not fig.data:
             st.info("当前范围内无可绘数据")
         else:
-            st.plotly_chart(fig, use_container_width=True, key=f"ws_fig_{i}")
+            # key 随范围变化: 换范围即重建组件, 重置前端缩放状态, 保证实时按新窗口渲染
+            st.plotly_chart(fig, use_container_width=True, key=f"ws_fig_{i}_{start}_{end}")
     except ValueError as exc:
         st.warning(f"无法渲染: {exc}")
 

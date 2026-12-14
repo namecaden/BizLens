@@ -31,9 +31,9 @@ def test_seed_upgrades_outdated_builtin(stocked_repo):
 
 
 def test_preset1_price_vs_revenue(stocked_repo):
-    """验收: 近8年周五收盘价 + 营收 双轴渲染."""
+    """验收: 周五收盘价 + 营收 双轴渲染 (显示范围由调用方 start/end 决定)."""
     seed_builtin_presets(stocked_repo)
-    preset = stocked_repo.preset_get("价格vs营收(近8年)")
+    preset = stocked_repo.preset_get("价格vs营收")
     fig = build_figure(stocked_repo, "600900", preset["config"],
                        start="2024-01-01", end="2024-03-29")
     assert isinstance(fig, go.Figure)

@@ -31,7 +31,7 @@ def resolve_range(
     start: str | pd.Timestamp | None = None,
     end: str | pd.Timestamp | None = None,
 ) -> tuple[pd.Timestamp | None, pd.Timestamp | None]:
-    """显式 start/end 优先; 否则解析 '8y'/'5y'/'3y'/'all' 滚动窗口."""
+    """显式 start/end 优先; 否则解析 '1y'/'5y'/'8y'/'3y'/'all' 等滚动窗口."""
     if start is not None or end is not None:
         return (
             pd.Timestamp(start) if start is not None else None,

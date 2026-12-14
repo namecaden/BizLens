@@ -9,8 +9,8 @@ def test_report_full(stocked_repo):
     md = build_markdown_report(
         stocked_repo, "600900",
         start="2024-01-01", end="2024-12-31",
-        preset_names=["价格vs营收(近8年)"],
-        chart_links={"价格vs营收(近8年)": "output/chart1.html"},
+        preset_names=["价格vs营收"],
+        chart_links={"价格vs营收": "output/chart1.html"},
     )
     assert md.startswith("# 长江电力 (600900) 分析报告")
     assert "## 1. 数据覆盖" in md
@@ -20,7 +20,7 @@ def test_report_full(stocked_repo):
     assert "PE(TTM)" in md
     assert "## 4. 主营构成" in md
     assert "水电" in md
-    assert "[价格vs营收(近8年)](output/chart1.html)" in md
+    assert "[价格vs营收](output/chart1.html)" in md
 
 
 def test_report_empty_company(repo):

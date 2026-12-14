@@ -173,14 +173,15 @@ class Repository:
                 for p in s.scalars(stmt)
             ]
 
-    def preset_delete(self, name: str, type_: str = "chart") -> bool:
+    def preset_delete(self, name: str, type_: str = "chart", force: bool = False) -> bool:
+        """删除预设. 内置预设默认受保护; force=True 仅供 seed 清理更名/下架的旧内置."""
         with self._session_factory() as s, s.begin():
             p = s.scalar(
                 select(ChartPreset).where(ChartPreset.name == name, ChartPreset.type == type_)
             )
             if p is None:
                 return False
-            if p.builtin:
+            if p.builtin and not force:
                 raise ValueError(f"内置预设 '{name}' 不可删除")
             s.execute(delete(ChartPreset).where(ChartPreset.id == p.id))
             return True

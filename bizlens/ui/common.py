@@ -10,7 +10,8 @@ from bizlens.storage.db import make_engine
 from bizlens.storage.migrate import current_revision, ensure_schema, head_revision, upgrade_to_head
 from bizlens.storage.repository import Repository
 
-RANGE_OPTIONS = {"近8年": "8y", "近5年": "5y", "近3年": "3y", "全部": "all", "自定义": "custom"}
+RANGE_OPTIONS = {"近1年": "1y", "近5年": "5y", "近8年": "8y", "全部": "all", "自定义": "custom"}
+DEFAULT_RANGE_LABEL = "近8年"  # 所有图表默认 8 年数据
 
 
 @st.cache_resource

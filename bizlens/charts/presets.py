@@ -10,9 +10,8 @@ from bizlens.storage.repository import Repository
 
 BUILTIN_PRESETS: list[tuple[str, dict]] = [
     (
-        "价格vs营收(近8年)",
+        "价格vs营收",
         {
-            "range": "8y",
             "normalize": False,
             "series": [
                 {"category": "quotes", "name": "close", "freq": "W-FRI", "axis": "left",
@@ -25,7 +24,6 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
     (
         "自由现金流vs营收",
         {
-            "range": "all",
             "series": [
                 {"category": "metric", "name": "fcf", "freq": "Q", "axis": "left",
                  "style": "bar", "label": "自由现金流(TTM)"},
@@ -37,7 +35,6 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
     (
         "营收现金流趋势",
         {
-            "range": "all",
             "series": [
                 {"category": "financial", "name": "income.OPERATE_INCOME", "freq": "Q",
                  "axis": "left", "style": "line", "label": "营业收入(TTM)"},
@@ -51,7 +48,6 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
     (
         "利润现金质量",
         {
-            "range": "all",
             "series": [
                 {"category": "financial", "name": "income.NETPROFIT", "freq": "Q",
                  "axis": "left", "style": "bar", "label": "净利润(TTM)"},
@@ -65,7 +61,6 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
     (
         "市场表现",
         {
-            "range": "all",
             "series": [
                 {"category": "quotes", "name": "close", "freq": "D", "axis": "left",
                  "style": "line", "label": "收盘价"},
@@ -74,16 +69,15 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
             ],
         },
     ),
-    ("PE估值分析", {"module": "pe_valuation", "range": "all", "bands": "both", "window": "all"}),
-    ("市销率估值分析", {"module": "ps_valuation", "range": "all", "bands": "both", "window": "all"}),
-    ("PB估值分析", {"module": "pb_valuation", "range": "all", "bands": "both", "window": "all"}),
-    ("资产负债结构", {"module": "structure_bar", "range": "all", "mapping": "负债结构示例"}),
-    ("主营构成", {"module": "segments_composition", "range": "all", "classify_type": "按产品分类"}),
+    ("PE估值分析", {"module": "pe_valuation", "bands": "both", "window": "all"}),
+    ("市销率估值分析", {"module": "ps_valuation", "bands": "both", "window": "all"}),
+    ("PB估值分析", {"module": "pb_valuation", "bands": "both", "window": "all"}),
+    ("资产负债结构", {"module": "structure_bar", "mapping": "负债结构示例"}),
+    ("主营构成", {"module": "segments_composition", "classify_type": "按产品分类"}),
     (
         "多公司对比",
         {
             "module": "multi_compare",
-            "range": "5y",
             "series": [{"category": "quotes", "name": "close", "freq": "W-FRI"}],
         },
     ),
@@ -93,7 +87,8 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
 def seed_builtin_presets(repo: Repository) -> int:
     """幂等写入内置预设, 返回新增数量.
 
-    已存在的内置预设若配置落后于代码定义, 自动升级 (内置预设以代码为准).
+    已存在的内置预设若配置落后于代码定义, 自动升级 (内置预设以代码为准);
+    更名/下架的旧内置预设自动清理 (用户模板不受影响).
     """
     added = 0
     for name, config in BUILTIN_PRESETS:
@@ -103,6 +98,10 @@ def seed_builtin_presets(repo: Repository) -> int:
             added += 1
         elif existing["builtin"] and existing["config"] != config:
             repo.preset_save(name, config, builtin=True)
+    current = {name for name, _ in BUILTIN_PRESETS}
+    for p in repo.preset_list(type_="chart"):
+        if p["builtin"] and p["name"] not in current:
+            repo.preset_delete(p["name"], force=True)
     return added
 
 

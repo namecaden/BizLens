@@ -2,7 +2,7 @@
 
 config 结构:
 {
-  "range": "8y" | "all",          # 滚动窗口, 显式 start/end 优先
+  "range": "8y" | "all",          # 可选滚动窗口 (缺省 all); 显式 start/end 优先, UI 顶栏范围为全局权威
   "normalize": false,              # 归一化起点=100
   "title": "可选标题",
   "series": [

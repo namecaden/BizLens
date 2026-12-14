@@ -35,10 +35,10 @@ def test_builtin_protection(repo):
 
 
 def test_workspace_layout(repo):
-    layout = {"slots": ["价格vs营收(近8年)", "自由现金流vs营收", None, None]}
+    layout = {"slots": ["价格vs营收", "自由现金流vs营收", None, None]}
     repo.preset_save("我的工作台", layout, type_="workspace")
     got = repo.preset_get("我的工作台", type_="workspace")
-    assert got["config"]["slots"][0] == "价格vs营收(近8年)"
+    assert got["config"]["slots"][0] == "价格vs营收"
     assert repo.preset_get("我的工作台") is None  # type 隔离
     assert len(repo.preset_list(type_="workspace")) == 1
 
