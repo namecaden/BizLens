@@ -34,6 +34,27 @@
 | [ENV-5](#env-5) | Python 3.14 不可用（无 cp314 wheel） | 文档/依赖 | 低 |
 | [ENV-1](#env-1) | 工作区 ACL 缺 `WRITE_OWNER`（环境侧，非项目缺陷） | 环境 | 低 |
 
+## 修复状态（2026-12-14，M5 已完成并推送）
+
+| 编号 | 状态 | 修复方式 | 提交 |
+|---|---|---|---|
+| ENV-1 | ✅ 文档已补 | README 常见问题：受限目录建库失败 → 放用户可写目录 | `c42978b` |
+| ENV-2 | ✅ 已修复 | `temp_store=MEMORY` + 临时目录可写探测/自动回退 + sync 预检明确报错 | `c42978b` |
+| ENV-3 | ✅ 已修复 | `stock_zh_a_hist` / `stock_zh_a_hist_em` getattr 兼容层，双缺失仅记 note 不阻塞 | `c42978b` |
+| ENV-4 | ✅ 已修复 | CLI 启动自动 reconfigure stdout/stderr 为 UTF-8 (errors=replace) | `c42978b` |
+| ENV-5 | ✅ 已修复 | `requires-python = ">=3.10,<3.14"`，README 推荐 3.12 | `c42978b` |
+| ENV-6 | ✅ 文档已补 | README 推荐 `uv pip install`（依赖解析快一个量级） | `c42978b` |
+| UI-5/6 | ✅ 已修复 | 利润表/现金流量表流量科目与 FCF 季频默认 TTM；存量保持原值；显式 `transforms=[]` 可回原始口径 | `c5ee241` |
+| UI-7 | ✅ 已修复 | 槽位 epoch widget-key 隔离，换模板/关闭即时生效 | `c42978b` |
+| UI-8 | ✅ 已修复 | 切页按前缀清理上页 widget 状态，布局数据保留 | `c42978b` |
+| UI-1/2 | ✅ 已修复 | PE/PS 默认单轴单序列 TTM 估值线；`show_price`/`show_static` 可选叠加恢复双轴 | `375acdf` |
+| UI-3 | ✅ 已修复 | 新增 PB 估值模块 + 第 11 内置预设；PB=总市值/(归母净资产−其他权益工具)，与东财口径一致（招行实测 0.906 对齐） | `375acdf` `6f6972e` |
+| UI-4 | ✅ 已修复 | 参考线改布尔字典任意多选（25/50/75 分位、均值、±1σ），旧字符串配置读时兼容 | `375acdf` |
+| UI-9 | ✅ 已修复 | 引擎按 bar→area→line 分层绘制，折线不再被柱遮挡；图例顺序不变 | `375acdf` |
+| FEAT-1 | ✅ 已修复 | 每序列变换链（ttm/single_q/yoy/qoq/ma/ewm/normalize/log/diff/cumsum/winsorize）+ 跨公司混搭 + 量纲差异归一化提示 | `c5ee241` `375acdf` |
+
+测试：127 → **164 passed**。剩余事项：Windows 新机器按 README「Windows 试用指南」端到端回归（用户执行）。
+
 ---
 
 ## 一、安装与环境问题
