@@ -7,7 +7,7 @@ name = "bizlens"
 version = "0.1.0"
 description = "BizLens - A股上市公司财报与业务分析工具"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"  # ENV-5: 3.14 尚无部分依赖 cp314 wheel, 推荐 3.12
 dependencies = [
     "akshare>=1.14",
     "pandas>=2.0",

@@ -4,7 +4,7 @@
 已验证 akshare 1.18.88:
 - 财报: stock_{balance_sheet,profit_sheet,cash_flow_sheet}_by_report_em (东财, 宽表)
 - 估值: stock_value_em (东财, 含收盘价/PE静/PE TTM/PB/总市值)
-- 量价: stock_zh_a_hist (东财日线, OHLC/成交量/成交额/换手率, M4 补齐)
+- 量价: stock_zh_a_hist / stock_zh_a_hist_em (东财日线, 新旧名兼容 ENV-3, M4 补齐)
 - 分红: stock_fhps_detail_em (东财分红明细, 自算 TTM 股息率, M4 补齐)
 - 主营构成: stock_zygc_em (东财)
 - 个股信息: stock_individual_info_em (东财, 偶发连接重置, 依赖重试)
@@ -121,6 +121,14 @@ def dv_ttm_series(closes: pd.Series, events: list[tuple[pd.Timestamp, float]]) -
     return (ttm.reindex(closes.index) / closes * 100.0).astype(float)
 
 
+def _hist_func() -> Callable:
+    """东财日线接口新旧名兼容 (ENV-3): akshare 1.20+ 改名 stock_zh_a_hist_em."""
+    func = getattr(ak, "stock_zh_a_hist", None) or getattr(ak, "stock_zh_a_hist_em", None)
+    if func is None:
+        raise AttributeError("akshare 缺少 stock_zh_a_hist / stock_zh_a_hist_em 接口, 请检查 akshare 版本")
+    return func
+
+
 class AkshareSource:
     name = "akshare"
 
@@ -203,7 +211,7 @@ class AkshareSource:
             start = min(r["trade_date"] for r in rows).replace("-", "")
             end = pd.Timestamp.today().strftime("%Y%m%d")
             hist = self._call(
-                ak.stock_zh_a_hist, retries=self.retries + 2, symbol=code, period="daily",
+                _hist_func(), retries=self.retries + 2, symbol=code, period="daily",
                 start_date=start, end_date=end, adjust="",
             )
             by_date = {

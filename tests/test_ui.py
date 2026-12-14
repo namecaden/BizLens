@@ -84,7 +84,7 @@ def test_workspace_free_overlay_panel(ui_env):
     at.sidebar.radio[0].set_value("📈 分析工作台").run()
     assert not at.exception
     # 勾选收盘价序列 → 配置即时更新 (勾选即渲染)
-    at.multiselect(key="ws_0_sel_quotes").set_value(["close"]).run()
+    at.multiselect(key="ws_0_e0_sel_quotes").set_value(["close"]).run()
     assert not at.exception
     series = at.session_state["ws_slots"][0]["config"]["series"]
     assert any(sp["name"] == "close" for sp in series)
@@ -120,10 +120,10 @@ def test_workspace_pe_bands_selector(ui_env):
     at.run()
     at.sidebar.radio[0].set_value("📈 分析工作台").run()
     assert not at.exception
-    at.selectbox(key="ws_0_bands").set_value("sigma").run()
+    at.selectbox(key="ws_0_e0_bands").set_value("sigma").run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == "sigma"
-    at.selectbox(key="ws_0_window").set_value("5y").run()
+    at.selectbox(key="ws_0_e0_window").set_value("5y").run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["window"] == "5y"
 
@@ -144,7 +144,7 @@ def test_workspace_ps_bands_selector(ui_env):
     at.run()
     at.sidebar.radio[0].set_value("📈 分析工作台").run()
     assert not at.exception
-    at.selectbox(key="ws_0_bands").set_value("quantile").run()
+    at.selectbox(key="ws_0_e0_bands").set_value("quantile").run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == "quantile"
 
@@ -165,8 +165,8 @@ def test_workspace_exclude_panel(ui_env):
     assert not at.exception
     import datetime
 
-    at.date_input(key="ws_0_exstart").set_value(datetime.date(2024, 1, 1)).run()
-    at.date_input(key="ws_0_exend").set_value(datetime.date(2024, 1, 31)).run()
+    at.date_input(key="ws_0_e0_exstart").set_value(datetime.date(2024, 1, 1)).run()
+    at.date_input(key="ws_0_e0_exend").set_value(datetime.date(2024, 1, 31)).run()
     at.button(key="ws_0_exadd").click().run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["exclude"] == [

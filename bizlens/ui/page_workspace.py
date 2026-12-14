@@ -43,6 +43,21 @@ def _slots() -> list:
     return st.session_state.ws_slots
 
 
+def _epochs() -> list:
+    if "ws_epochs" not in st.session_state:
+        st.session_state.ws_epochs = [0] * _MAX_SLOTS
+    return st.session_state.ws_epochs
+
+
+def _k(i: int, suffix: str) -> str:
+    """UI-7: 槽位内 widget key 带 epoch, 换模板/关闭后旧状态天然失效."""
+    return f"ws_{i}_e{_epochs()[i]}_{suffix}"
+
+
+def _bump_epoch(i: int) -> None:
+    _epochs()[i] += 1
+
+
 def _load_preset_into_slot(repo, i: int, name: str) -> None:
     preset = repo.preset_get(name)
     if preset is None:
@@ -50,6 +65,7 @@ def _load_preset_into_slot(repo, i: int, name: str) -> None:
         return
     _slots()[i] = {"preset": name, "config": copy.deepcopy(preset["config"])}
     st.session_state[f"ws_edit_{i}"] = False
+    _bump_epoch(i)
 
 
 def _top_bar(repo) -> tuple[str, tuple]:
@@ -97,6 +113,8 @@ def _workspace_and_templates(repo) -> None:
                 cfg = repo.preset_get(pick, type_="workspace")["config"]
                 loaded = cfg.get("slots", [])[:_MAX_SLOTS]
                 st.session_state.ws_slots = loaded + [None] * (_MAX_SLOTS - len(loaded))
+                for j in range(_MAX_SLOTS):
+                    _bump_epoch(j)
                 st.rerun()
     with tab_tpl:
         presets = repo.preset_list(type_="chart")
@@ -138,6 +156,7 @@ def _empty_slot(repo, i: int) -> None:
     if pick == "✏️ 自由叠图 (空白)":
         _slots()[i] = {"preset": None, "config": {"range": "all", "normalize": False, "series": []}}
         st.session_state[f"ws_edit_{i}"] = True
+        _bump_epoch(i)
         st.rerun()
     elif pick in names:
         _load_preset_into_slot(repo, i, pick)
@@ -157,7 +176,7 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
         sel = st.multiselect(
             _CATEGORY_LABELS[cat], catalog.get(cat, []), default=current,
             format_func=(lambda n: _QUOTE_LABELS.get(n, n)) if cat == "quotes" else (lambda n: n),
-            key=f"ws_{i}_sel_{cat}",
+            key=_k(i, f"sel_{cat}"),
         )
         for name in sel:
             sid = f"{cat}:{name}"
@@ -168,25 +187,25 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
             freq = c2.selectbox(
                 "频率", list(_FREQ_LABELS), index=list(_FREQ_LABELS).index(default_freq),
                 format_func=lambda f: _FREQ_LABELS[f],
-                key=f"ws_{i}_freq_{sid}", label_visibility="collapsed",
+                key=_k(i, f"freq_{sid}"), label_visibility="collapsed",
             )
             axis = c3.selectbox(
                 "轴", ["left", "right"], index=0 if old.get("axis", "left") == "left" else 1,
                 format_func=lambda a: _AXIS_LABELS[a],
-                key=f"ws_{i}_axis_{sid}", label_visibility="collapsed",
+                key=_k(i, f"axis_{sid}"), label_visibility="collapsed",
             )
             style = c4.selectbox(
                 "样式", ["line", "bar", "area"], index=["line", "bar", "area"].index(old.get("style", "line")),
                 format_func=lambda s: _STYLE_LABELS[s],
-                key=f"ws_{i}_style_{sid}", label_visibility="collapsed",
+                key=_k(i, f"style_{sid}"), label_visibility="collapsed",
             )
             specs.append({"category": cat, "name": name, "freq": freq, "axis": axis, "style": style})
 
-    normalize = st.checkbox("归一化 (起点=100, 跨量纲对比)", value=bool(config.get("normalize", False)), key=f"ws_{i}_norm")
+    normalize = st.checkbox("归一化 (起点=100, 跨量纲对比)", value=bool(config.get("normalize", False)), key=_k(i, "norm"))
     slot["config"] = {**config, "series": specs, "normalize": normalize}
 
     c1, c2 = st.columns([3, 1])
-    tpl_name = c1.text_input("保存为模板 (公司无关, 任意公司可套用)", key=f"ws_{i}_tpl_name", label_visibility="collapsed", placeholder="模板名称…")
+    tpl_name = c1.text_input("保存为模板 (公司无关, 任意公司可套用)", key=_k(i, "tpl_name"), label_visibility="collapsed", placeholder="模板名称…")
     if c2.button("保存为模板", key=f"ws_{i}_tpl_save", use_container_width=True) and tpl_name.strip():
         try:
             repo.preset_save(tpl_name.strip(), slot["config"])
@@ -211,8 +230,8 @@ def _exclude_panel(i: int, slot: dict) -> None:
             else:
                 kept.append(r)
         c1, c2, c3 = st.columns([2, 2, 1])
-        new_start = c1.date_input("屏蔽起", value=None, key=f"ws_{i}_exstart")
-        new_end = c2.date_input("屏蔽止", value=None, key=f"ws_{i}_exend")
+        new_start = c1.date_input("屏蔽起", value=None, key=_k(i, "exstart"))
+        new_end = c2.date_input("屏蔽止", value=None, key=_k(i, "exend"))
         if c3.button("＋ 添加", key=f"ws_{i}_exadd", use_container_width=True):
             if new_start and new_end and new_start <= new_end:
                 kept.append({"start": str(new_start), "end": str(new_end)})
@@ -286,13 +305,13 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         cur_bands = config.get("bands", "both")
         bands = c1.selectbox(
             "估值参考线", list(band_opts), index=list(band_opts).index(cur_bands),
-            format_func=lambda b: band_opts[b], key=f"ws_{i}_bands",
+            format_func=lambda b: band_opts[b], key=_k(i, "bands"),
         )
         win_opts = {"all": "全历史", "5y": "近5年", "3y": "近3年"}
         cur_win = config.get("window", "all")
         window = c2.selectbox(
             "统计窗口", list(win_opts), index=list(win_opts).index(cur_win),
-            format_func=lambda w: win_opts[w], key=f"ws_{i}_window",
+            format_func=lambda w: win_opts[w], key=_k(i, "window"),
         )
         if bands != cur_bands or window != cur_win:
             slot["config"] = {**config, "bands": bands, "window": window}
@@ -321,7 +340,7 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
     current_idx = presets.index(slot["preset"]) + 1 if slot["preset"] in presets else 0
     pick = c2.selectbox(
         "换模板", ["(保持当前)"] + presets, index=current_idx,
-        key=f"ws_switch_{i}", label_visibility="collapsed",
+        key=_k(i, "switch"), label_visibility="collapsed",
     )
     if pick != "(保持当前)" and pick != slot["preset"]:
         _load_preset_into_slot(repo, i, pick)
@@ -329,6 +348,7 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
     if c3.button("× 关闭", key=f"ws_close_{i}", use_container_width=True):
         _slots()[i] = None
         st.session_state[f"ws_edit_{i}"] = False
+        _bump_epoch(i)
         st.rerun()
 
 

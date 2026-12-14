@@ -10,7 +10,7 @@
 ## 快速开始
 
 ```bash
-# 环境: Python 3.10+
+# 环境: Python 3.10 ~ 3.13 (推荐 3.12; 3.14 部分依赖尚无预编译轮子)
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev,ui]"     # Windows: .venv\Scripts\pip
 
@@ -28,7 +28,8 @@ python3 -m venv .venv
 > 适用：全新 Windows 10/11 + Chrome。全程命令行用 **cmd 或 PowerShell** 均可，无需改执行策略。
 
 ```bat
-:: 1. 安装 Python 3.10+ (python.org 下载, 安装时勾选 "Add python.exe to PATH")
+:: 1. 安装 Python 3.12 (python.org 下载, 安装时勾选 "Add python.exe to PATH")
+::    支持 3.10~3.13; 勿用 3.14 (部分依赖尚无 cp314 预编译轮子, pip 会长时间解析回溯)
 python --version
 
 :: 2. 获取代码 (二选一)
@@ -40,6 +41,8 @@ cd BizLens
 python -m venv .venv
 .venv\Scripts\pip install -e ".[dev,ui]"
 ::    网络慢可加镜像: -i https://pypi.tuna.tsinghua.edu.cn/simple
+::    推荐 uv (快一个量级): pip install uv 后改用
+::      .venv\Scripts\uv pip install -e ".[dev,ui]"
 
 :: 4. 建库 + 数据 (二选一)
 ::    A. 全新拉数据 (约几分钟, 取决于公司数量)
@@ -66,7 +69,10 @@ python -m venv .venv
 - **浏览器没自动打开**：手动访问 http://localhost:8501
 - **端口被占用**：`config.toml` 里 `[ui] port = 8502`（参考 `config.example.toml`）
 - **同步偶发失败**（东财接口抖动）：重跑 `bizlens sync` 即可，增量更新不重复；股息率/量价补充失败不阻塞主数据，原因见同步历史
-- **pip 安装慢/超时**：加清华镜像（见上）
+- **sync 财报全部失败 `unable to open database file`**：系统临时目录（`%TEMP%`）不可写所致。新版已自动回退到数据目录兜底；若仍失败，先 `set TEMP=D:\tmp` 与 `set TMP=D:\tmp`（可写目录）再重试
+- **受限目录建库失败**（公司域控重定向目录等，报拒绝访问/Win32 5）：把仓库放到用户可写目录（如 `D:\code\`）再执行
+- **pip 安装慢/超时**：加清华镜像（见上）；若 CPU 高但长时间无日志，是依赖解析回溯而非下载（`pip -v` 可区分），推荐改用 `uv pip install`
+- **GBK 控制台 emoji 报错**：新版 CLI 已自动切 UTF-8 输出；旧版可 `set PYTHONUTF8=1`
 - **所有命令在仓库根目录执行**（数据目录默认相对路径 `data/`）
 
 ## UI 使用（分析工作台）

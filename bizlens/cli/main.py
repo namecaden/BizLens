@@ -6,6 +6,8 @@ CLI = 数据的搬运工 (FR-08), 不含分析类命令.
 from __future__ import annotations
 
 import os
+import sys
+import tempfile
 from typing import Optional
 
 import typer
@@ -14,11 +16,32 @@ from bizlens.config import Settings, load_settings
 from bizlens.pipeline import DATA_TYPES, fetch_and_store
 from bizlens.sources.akshare_source import AkshareSource
 from bizlens.sources.base import DataSource
-from bizlens.storage.db import make_engine
+from bizlens.storage.db import ensure_writable_tempdir, make_engine
 from bizlens.storage.migrate import current_revision, ensure_schema, head_revision, upgrade_to_head
 from bizlens.storage.repository import Repository
 
 app = typer.Typer(help="BizLens - A股上市公司财报与业务分析工具 (数据管理 CLI)", no_args_is_help=True)
+
+
+def _reconfigure_stdio(stream) -> None:  # noqa: ANN001
+    """ENV-4: GBK 控制台 (Windows cp936) 下 emoji 输出不再 UnicodeEncodeError."""
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass  # 非 TextIOWrapper (如测试捕获流) 不支持 reconfigure, 跳过
+
+
+def _preflight_tempdir(settings: Settings) -> None:
+    """ENV-2: sync 前预检临时目录可写性, 不可写时一条明确提示 (避免误判为接口抖动)."""
+    before = tempfile.gettempdir()
+    ok = ensure_writable_tempdir(settings.data_dir)
+    if ok is None:
+        typer.echo("❌ 系统临时目录不可写, 且数据目录兜底也失败, 无法写入财报大数据.")
+        typer.echo(f"   当前 TEMP: {before}")
+        typer.echo("   请先设置可写临时目录再重试, 例如: set TEMP=D:\\tmp && set TMP=D:\\tmp")
+        raise typer.Exit(code=1)
+    if ok != before:
+        typer.echo(f"⚠️ 系统临时目录不可写 ({before}), 已自动改用: {ok}")
 
 
 def get_source(settings: Settings) -> DataSource:
@@ -151,6 +174,7 @@ def sync(
 ) -> None:
     """增量更新: 默认同步关注清单内全部公司, 单点失败不中断."""
     settings = load_settings()
+    _preflight_tempdir(settings)
     repo = _repo(settings)
     source = get_source(settings)
     codes = code if code else repo.watchlist_list()
@@ -250,6 +274,8 @@ def ui() -> None:
 
 
 def main() -> None:
+    _reconfigure_stdio(sys.stdout)
+    _reconfigure_stdio(sys.stderr)
     app()
 
 
