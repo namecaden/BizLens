@@ -110,7 +110,7 @@ def test_workspace_save_and_restore_layout(ui_env):
 
 
 def test_workspace_pe_bands_selector(ui_env):
-    """PE 估值模块: UI 切换估值线口径/统计窗口 → 配置即时更新."""
+    """PE 估值模块: UI-4 参考线多选任意组合 → 配置即时更新 (布尔字典)."""
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["ws_slots"] = [
@@ -120,16 +120,18 @@ def test_workspace_pe_bands_selector(ui_env):
     at.run()
     at.sidebar.radio[0].set_value("📈 分析工作台").run()
     assert not at.exception
-    at.selectbox(key="ws_0_e0_bands").set_value("sigma").run()
+    at.multiselect(key="ws_0_e0_bands").set_value(["mean", "sigma_up", "sigma_dn"]).run()
     assert not at.exception
-    assert at.session_state["ws_slots"][0]["config"]["bands"] == "sigma"
+    from bizlens.charts.modules import normalize_bands
+
+    assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("sigma")
     at.selectbox(key="ws_0_e0_window").set_value("5y").run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["window"] == "5y"
 
 
 def test_workspace_ps_bands_selector(ui_env):
-    """PS 估值模块: 与 PE 相同的口径/窗口控件, 配置即时更新."""
+    """PS 估值模块: 与 PE 相同的多选参考线/窗口控件; 旧字符串配置读时归一化."""
     repo = _seed_file_db(ui_env)
     # PS(TTM) 首个可用日 = 2024-04-30 (2023 年报披露截止), 补充其后行情
     repo.upsert_quotes("600900", [
@@ -144,9 +146,10 @@ def test_workspace_ps_bands_selector(ui_env):
     at.run()
     at.sidebar.radio[0].set_value("📈 分析工作台").run()
     assert not at.exception
-    at.selectbox(key="ws_0_e0_bands").set_value("quantile").run()
+    at.multiselect(key="ws_0_e0_bands").set_value(["p25", "p75"]).run()
     assert not at.exception
-    assert at.session_state["ws_slots"][0]["config"]["bands"] == "quantile"
+    bands = at.session_state["ws_slots"][0]["config"]["bands"]
+    assert bands["p25"] and bands["p75"] and not bands["p50"] and not bands["mean"]
 
 
 def test_workspace_exclude_panel(ui_env):

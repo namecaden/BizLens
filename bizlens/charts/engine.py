@@ -25,6 +25,8 @@ from bizlens.series.access import apply_exclude, get_series, resolve_range
 from bizlens.storage.repository import Repository
 
 _STYLE_LABEL = {"line": "线", "bar": "柱", "area": "面积"}
+# UI-9: 绘制分层 — 柱最先/面积其次/折线最后 (plotly 后添加的 trace 在上层, 保证折线可观测)
+_STYLE_ORDER = {"bar": 0, "area": 1, "line": 2}
 
 
 def _normalize(s: pd.Series) -> pd.Series:
@@ -77,19 +79,33 @@ def build_figure(
 
     left_labels: list[str] = []
     right_labels: list[str] = []
-    for spec in specs:
+    # UI-9: 按样式分层添加 (bar→area→line), legendrank 保持配置顺序不变
+    ordered = sorted(
+        enumerate(specs),
+        key=lambda t: (_STYLE_ORDER.get(t[1].get("style", "line"), 2), t[0]),
+    )
+    for rank, spec in ordered:
+        # FEAT-1: 序列级公司 (缺省=全局公司) 与变换链 (缺省=自动默认口径)
+        target = spec.get("code") or code
         s = get_series(
-            repo, code, spec["category"], spec["name"],
+            repo, target, spec["category"], spec["name"],
             start_ts, end_ts, spec.get("freq", "D"),
+            transforms=spec.get("transforms"),
         )
         s = apply_exclude(s, excludes)
         if s.dropna().empty:
             continue  # 无数据序列跳过, 不报错 (FR 交互规则 3)
         if normalize:
             s = _normalize(s)
-        is_right = spec.get("axis") == "right"
-        fig.add_trace(_trace(spec, s), row=1, col=1, secondary_y=is_right)
         label = spec.get("label") or spec["name"]
+        if target != code:
+            stock = repo.stock_get(target)
+            label = f"{target} {stock.name if stock and stock.name else ''} {label}".strip()
+        is_right = spec.get("axis") == "right"
+        trace = _trace(spec, s)
+        trace.name = label
+        trace.legendrank = rank
+        fig.add_trace(trace, row=1, col=1, secondary_y=is_right)
         (right_labels if is_right else left_labels).append(label)
 
     fig.update_layout(

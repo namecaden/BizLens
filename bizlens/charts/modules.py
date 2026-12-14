@@ -11,21 +11,32 @@ from bizlens.storage.models import BusinessSegment
 from bizlens.storage.repository import Repository
 
 
-def _pe_hline(fig: go.Figure, level: float, color: str, dash: str, label: str) -> None:
-    """在右轴 (PE 轴, y2) 上画水平参考线 + 标注.
+def _pe_hline(fig: go.Figure, level: float, color: str, dash: str, label: str, yref: str = "y2") -> None:
+    """在估值轴上画水平参考线 + 标注.
 
-    注意: add_hline 不支持 secondary_y, 必须用 add_shape 显式指定 yref="y2",
-    否则线会画到左轴 (收盘价) 上.
+    注意: add_hline 不支持 secondary_y, 必须用 add_shape 显式指定 yref
+    (双轴图 "y2" = 右轴估值线; 单轴图 "y"), 否则线会画到错误的轴上.
     """
     fig.add_shape(
-        type="line", xref="paper", x0=0, x1=1, yref="y2", y0=level, y1=level,
+        type="line", xref="paper", x0=0, x1=1, yref=yref, y0=level, y1=level,
         line=dict(color=color, width=1, dash=dash), opacity=0.6,
     )
     fig.add_annotation(
-        xref="paper", x=1, xanchor="right", yref="y2", y=level,
+        xref="paper", x=1, xanchor="right", yref=yref, y=level,
         text=label, showarrow=False, font=dict(size=10, color=color),
         bgcolor="rgba(255,255,255,0.7)",
     )
+
+
+def _report_deadline(p: pd.Timestamp) -> pd.Timestamp:
+    """报告期法定披露截止日 (point-in-time 可用日): Q1→4/30, 中报→8/31, Q3→10/31, 年报→次年4/30."""
+    if p.month == 3:
+        return pd.Timestamp(p.year, 4, 30)
+    if p.month == 6:
+        return pd.Timestamp(p.year, 8, 31)
+    if p.month == 9:
+        return pd.Timestamp(p.year, 10, 31)
+    return pd.Timestamp(p.year + 1, 4, 30)
 
 
 def ps_ttm_series(repo: Repository, code: str) -> pd.Series:
@@ -39,17 +50,8 @@ def ps_ttm_series(repo: Repository, code: str) -> pd.Series:
     rev = financial_series(repo, code, "income", "OPERATE_INCOME")
     ttm = to_ttm(rev).dropna().to_dict()
 
-    def deadline(p: pd.Timestamp) -> pd.Timestamp:
-        if p.month == 3:
-            return pd.Timestamp(p.year, 4, 30)
-        if p.month == 6:
-            return pd.Timestamp(p.year, 8, 31)
-        if p.month == 9:
-            return pd.Timestamp(p.year, 10, 31)
-        return pd.Timestamp(p.year + 1, 4, 30)
-
     # 按报告期顺序写入: 同一截止日 (年报与 Q1 均为 4/30) 以更新的 Q1 为准
-    avail = pd.Series({deadline(p): v for p, v in sorted(ttm.items())}).sort_index()
+    avail = pd.Series({_report_deadline(p): v for p, v in sorted(ttm.items())}).sort_index()
     avail = avail[avail > 0]
     mv = _quotes_series(repo, code, "total_mv")
     if avail.empty or mv.empty:
@@ -60,35 +62,110 @@ def ps_ttm_series(repo: Repository, code: str) -> pd.Series:
     return ps
 
 
-def _valuation_bands(
-    fig: go.Figure, valid: pd.Series, config: dict, precision: int = 1,
-) -> tuple[str, str]:
-    """估值参考线 (PE/PS 共用): bands=quantile/sigma/both, window=all/5y/3y.
+BAND_KEYS = ("p25", "p50", "p75", "mean", "sigma_up", "sigma_dn")
+_BAND_LABELS = {
+    "p25": "25分位", "p50": "50分位", "p75": "75分位",
+    "mean": "均值", "sigma_up": "均值+1σ", "sigma_dn": "均值-1σ",
+}
+_LEGACY_BANDS = {
+    "both": dict.fromkeys(BAND_KEYS, True),
+    "quantile": {"p25": True, "p50": True, "p75": True, "mean": False, "sigma_up": False, "sigma_dn": False},
+    "sigma": {"p25": False, "p50": False, "p75": False, "mean": True, "sigma_up": True, "sigma_dn": True},
+}
 
-    统计基于传入的 valid 序列 (调用方需已应用屏蔽/范围), 参考线画在右轴 y2.
+
+def normalize_bands(value) -> dict:
+    """UI-4: bands 兼容旧字符串 (both/quantile/sigma) 与新布尔字典, 读时归一化."""
+    if isinstance(value, dict):
+        return {k: bool(value.get(k, False)) for k in BAND_KEYS}
+    return dict(_LEGACY_BANDS.get(value, _LEGACY_BANDS["both"]))
+
+
+def _bands_label(bands: dict) -> str:
+    on = {k for k, v in bands.items() if v}
+    if on == set(BAND_KEYS):
+        return "分位带+均值±1σ"
+    if on == {"p25", "p50", "p75"}:
+        return "分位带"
+    if on == {"mean", "sigma_up", "sigma_dn"}:
+        return "均值±1σ"
+    if not on:
+        return "无参考线"
+    return "自定义参考线"
+
+
+def _valuation_bands(
+    fig: go.Figure, valid: pd.Series, config: dict, precision: int = 1, yref: str = "y2",
+) -> tuple[dict, str]:
+    """估值参考线 (PE/PS/PB 共用): bands 布尔字典任意组合, window=all/5y/3y.
+
+    统计基于传入的 valid 序列 (调用方需已应用屏蔽/范围); yref 指定估值轴 (双轴 y2 / 单轴 y).
     """
     window = config.get("window", "all")
     if window in ("3y", "5y") and not valid.empty:
         cutoff = valid.index.max() - pd.DateOffset(years=int(window[0]))
         valid = valid[valid.index >= cutoff]
-    bands = config.get("bands", "both")
+    bands = normalize_bands(config.get("bands", "both"))
     if not valid.empty:
-        if bands in ("quantile", "both"):
-            for q, color in [(0.25, "green"), (0.5, "orange"), (0.75, "red")]:
+        for key, q, color in [("p25", 0.25, "green"), ("p50", 0.5, "orange"), ("p75", 0.75, "red")]:
+            if bands[key]:
                 level = float(valid.quantile(q))
-                _pe_hline(fig, level, color, "dash", f"{int(q * 100)}分位 {level:.{precision}f}")
-        if bands in ("sigma", "both"):
+                _pe_hline(fig, level, color, "dash", f"{int(q * 100)}分位 {level:.{precision}f}", yref)
+        if bands["mean"] or bands["sigma_up"] or bands["sigma_dn"]:
             mu, sd = float(valid.mean()), float(valid.std())
-            _pe_hline(fig, mu, "gray", "dot", f"均值 {mu:.{precision}f}")
-            _pe_hline(fig, mu + sd, "red", "dashdot", f"+1σ {mu + sd:.{precision}f} (高估)")
-            _pe_hline(fig, mu - sd, "green", "dashdot", f"-1σ {mu - sd:.{precision}f} (低估)")
+            if bands["mean"]:
+                _pe_hline(fig, mu, "gray", "dot", f"均值 {mu:.{precision}f}", yref)
+            if bands["sigma_up"]:
+                _pe_hline(fig, mu + sd, "red", "dashdot", f"+1σ {mu + sd:.{precision}f} (高估)", yref)
+            if bands["sigma_dn"]:
+                _pe_hline(fig, mu - sd, "green", "dashdot", f"-1σ {mu - sd:.{precision}f} (低估)", yref)
     return bands, window
 
 
 _VALUATION_LABELS = {
     "window": {"all": "全历史", "3y": "近3年", "5y": "近5年"},
-    "bands": {"quantile": "分位带", "sigma": "均值±1σ", "both": "分位带+均值±1σ"},
 }
+
+
+def _valuation_figure(
+    main: pd.Series, main_label: str, config: dict,
+    close: pd.Series | None, extra: tuple[pd.Series, str] | None,
+    title: str, precision: int,
+) -> go.Figure:
+    """估值图通用骨架 (UI-1/2): 默认单轴单序列 + 参考线; show_price/show_static 可选叠加.
+
+    main: 估值线 (PE_TTM/PS_TTM/PB); extra: 可选第二估值线 (PE静).
+    """
+    from plotly.subplots import make_subplots
+
+    dual = close is not None or extra is not None
+    if dual:
+        fig = make_subplots(specs=[[{"secondary_y": True}]])
+        if close is not None:
+            fig.add_trace(go.Scatter(x=close.index, y=close.values, name="收盘价", mode="lines"), secondary_y=False)
+        fig.add_trace(go.Scatter(x=main.index, y=main.values, name=main_label, mode="lines"), secondary_y=True)
+        if extra is not None:
+            s, label = extra
+            fig.add_trace(go.Scatter(x=s.index, y=s.values, name=label, mode="lines", line=dict(dash="dot")), secondary_y=True)
+        yref = "y2"
+    else:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=main.index, y=main.values, name=main_label, mode="lines"))
+        yref = "y"
+
+    bands, window = _valuation_bands(fig, main.dropna(), config, precision=precision, yref=yref)
+    window_label = _VALUATION_LABELS["window"].get(window, "全历史")
+    fig.update_layout(
+        title=config.get("title") or f"{title} · {_bands_label(bands)} · 统计窗口: {window_label}",
+        template="plotly_white", hovermode="x unified", height=420,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    if dual:
+        fig.update_yaxes(title_text="收盘价", secondary_y=False)
+        fig.update_yaxes(title_text=main_label, secondary_y=True)
+    else:
+        fig.update_yaxes(title_text=main_label)
+    return fig
 
 
 def pe_valuation(
@@ -99,43 +176,25 @@ def pe_valuation(
     end: pd.Timestamp | None,
     codes: list[str] | None = None,
 ) -> go.Figure:
-    """PE 估值分析: 收盘价(左) + PE静/PE TTM(右) + 可配置估值参考线.
+    """PE 估值分析 (UI-1): 默认单轴单序列 PE(TTM) + 参考线.
 
     config 选项:
-    - bands: "quantile" (25/50/75 分位) / "sigma" (均值 ±1σ) / "both" (默认)
+    - show_price / show_static: 可选叠加收盘价 / PE静 (默认关, 开启后恢复双轴)
+    - bands: 布尔字典任意组合 (兼容旧 both/quantile/sigma 字符串)
     - window: "all" (默认) / "5y" / "3y" — 参考线统计窗口 (消除估值时代混合)
     """
-    from plotly.subplots import make_subplots
-
-    close = get_series(repo, code, "quotes", "close", start, end, "D")
     pe_ttm = get_series(repo, code, "quotes", "pe_ttm", start, end, "D")
-    pe = get_series(repo, code, "quotes", "pe", start, end, "D")
     excludes = config.get("exclude")
-    close = apply_exclude(close, excludes)
     pe_ttm = apply_exclude(pe_ttm, excludes)
-    pe = apply_exclude(pe, excludes)
 
-    fig = make_subplots(specs=[[{"secondary_y": True}]])
-    fig.add_trace(go.Scatter(x=close.index, y=close.values, name="收盘价", mode="lines"), secondary_y=False)
-    fig.add_trace(go.Scatter(x=pe_ttm.index, y=pe_ttm.values, name="PE(TTM)", mode="lines"), secondary_y=True)
-    fig.add_trace(
-        go.Scatter(x=pe.index, y=pe.values, name="PE(静)", mode="lines", line=dict(dash="dot")),
-        secondary_y=True,
-    )
-
-    # 统计窗口: 参考线只用近 N 年数据计算 (图中曲线仍按显示范围)
-    bands, window = _valuation_bands(fig, pe_ttm.dropna(), config)
-
-    window_label = _VALUATION_LABELS["window"].get(window, "全历史")
-    bands_label = _VALUATION_LABELS["bands"].get(bands, "分位带+均值±1σ")
-    fig.update_layout(
-        title=config.get("title") or f"{code} PE估值分析 · {bands_label} · 统计窗口: {window_label}",
-        template="plotly_white", hovermode="x unified", height=420,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02),
-    )
-    fig.update_yaxes(title_text="收盘价", secondary_y=False)
-    fig.update_yaxes(title_text="PE", secondary_y=True)
-    return fig
+    close = None
+    if config.get("show_price", False):
+        close = apply_exclude(get_series(repo, code, "quotes", "close", start, end, "D"), excludes)
+    extra = None
+    if config.get("show_static", False):
+        pe = apply_exclude(get_series(repo, code, "quotes", "pe", start, end, "D"), excludes)
+        extra = (pe, "PE(静)")
+    return _valuation_figure(pe_ttm, "PE(TTM)", config, close, extra, f"{code} PE估值分析", precision=1)
 
 
 def ps_valuation(
@@ -146,42 +205,76 @@ def ps_valuation(
     end: pd.Timestamp | None,
     codes: list[str] | None = None,
 ) -> go.Figure:
-    """PS 估值分析 (市销率): 收盘价(左) + PS(TTM)(右) + 可配置估值参考线.
+    """PS 估值分析 (市销率, UI-2): 默认单轴单序列 PS(TTM) + 参考线.
 
     适用于利润波动大/亏损但营收稳定的公司 (如周期底部的比亚迪).
     PS(TTM) = 总市值 / TTM 营业收入, 自算 point-in-time (无未来函数).
-    config 选项与 PE 估值一致: bands / window / exclude.
+    config 选项与 PE 估值一致: show_price / bands / window / exclude.
     """
-    from plotly.subplots import make_subplots
-
-    close = get_series(repo, code, "quotes", "close", start, end, "D")
     ps = ps_ttm_series(repo, code)
     if start is not None:
         ps = ps[ps.index >= start]
     if end is not None:
         ps = ps[ps.index <= end]
     excludes = config.get("exclude")
-    close = apply_exclude(close, excludes)
     ps = apply_exclude(ps, excludes)
     if ps.dropna().empty:
         raise ValueError(f"{code} 无法计算 PS(TTM): 缺少总市值或营业收入数据")
 
-    fig = make_subplots(specs=[[{"secondary_y": True}]])
-    fig.add_trace(go.Scatter(x=close.index, y=close.values, name="收盘价", mode="lines"), secondary_y=False)
-    fig.add_trace(go.Scatter(x=ps.index, y=ps.values, name="PS(TTM)", mode="lines"), secondary_y=True)
+    close = None
+    if config.get("show_price", False):
+        close = apply_exclude(get_series(repo, code, "quotes", "close", start, end, "D"), excludes)
+    return _valuation_figure(ps, "PS(TTM)", config, close, None, f"{code} PS估值分析(市销率)", precision=2)
 
-    bands, window = _valuation_bands(fig, ps.dropna(), config, precision=2)
 
-    window_label = _VALUATION_LABELS["window"].get(window, "全历史")
-    bands_label = _VALUATION_LABELS["bands"].get(bands, "分位带+均值±1σ")
-    fig.update_layout(
-        title=config.get("title") or f"{code} PS估值分析(市销率) · {bands_label} · 统计窗口: {window_label}",
-        template="plotly_white", hovermode="x unified", height=420,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02),
-    )
-    fig.update_yaxes(title_text="收盘价", secondary_y=False)
-    fig.update_yaxes(title_text="PS(TTM)", secondary_y=True)
-    return fig
+def pb_parent_series(repo: Repository, code: str) -> pd.Series:
+    """日频 PB = 总市值 / 归母净资产 (point-in-time, 无未来函数, UI-3).
+
+    净资产为存量科目, 按法定披露截止日可用 (_report_deadline), 取最新已披露值;
+    银行/保险/券商的主估值锚 (金融股 PE 易失真).
+    """
+    equity = financial_series(repo, code, "balance", "TOTAL_PARENT_EQUITY")
+    avail = pd.Series({
+        _report_deadline(p): float(v)
+        for p, v in equity.sort_index().items() if pd.notna(v)
+    }).sort_index()
+    avail = avail[avail > 0]
+    mv = _quotes_series(repo, code, "total_mv")
+    if avail.empty or mv.empty:
+        return pd.Series(dtype=float, name="pb_parent")
+    eq_daily = avail.reindex(avail.index.union(mv.index)).ffill().reindex(mv.index)
+    pb = mv / eq_daily
+    pb.name = "pb_parent"
+    return pb
+
+
+def pb_valuation(
+    repo: Repository,
+    code: str,
+    config: dict,
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
+    codes: list[str] | None = None,
+) -> go.Figure:
+    """PB 估值分析 (市净率, UI-3): 默认单轴单序列 PB(归母) + 参考线.
+
+    PB = 总市值 / 归母净资产, point-in-time 自算; 金融/重资产行业主锚.
+    config 选项与 PE/PS 估值一致: show_price / bands / window / exclude.
+    """
+    pb = pb_parent_series(repo, code)
+    if start is not None:
+        pb = pb[pb.index >= start]
+    if end is not None:
+        pb = pb[pb.index <= end]
+    excludes = config.get("exclude")
+    pb = apply_exclude(pb, excludes)
+    if pb.dropna().empty:
+        raise ValueError(f"{code} 无法计算 PB: 缺少总市值或归母净资产数据")
+
+    close = None
+    if config.get("show_price", False):
+        close = apply_exclude(get_series(repo, code, "quotes", "close", start, end, "D"), excludes)
+    return _valuation_figure(pb, "PB(归母)", config, close, None, f"{code} PB估值分析(市净率)", precision=2)
 
 
 def segments_composition(
@@ -261,7 +354,8 @@ def multi_compare(
 
     fig = go.Figure()
     for c in targets:
-        s = get_series(repo, c, spec["category"], spec["name"], start, end, spec.get("freq", "D"))
+        s = get_series(repo, c, spec["category"], spec["name"], start, end,
+                       spec.get("freq", "D"), transforms=spec.get("transforms"))
         s = apply_exclude(s, config.get("exclude"))
         s = s.dropna()
         if s.empty or s.iloc[0] == 0:
@@ -351,6 +445,7 @@ def structure_bar(
 MODULE_BUILDERS = {
     "pe_valuation": pe_valuation,
     "ps_valuation": ps_valuation,
+    "pb_valuation": pb_valuation,
     "segments_composition": segments_composition,
     "multi_compare": multi_compare,
     "structure_bar": structure_bar,

@@ -35,6 +35,10 @@ _QUOTE_LABELS = {
     "volume": "成交量(手)", "amount": "成交额(元)", "turnover_rate": "换手率(%)",
 }
 _MAX_SLOTS = 4
+_CURRENT_COMPANY = "(当前公司)"
+# FEAT-1 变换链选项: 口径类 (仅财务类序列) + 形态类 (任意序列)
+_CALIBER_TRANSFORMS = ["ttm", "single_q", "yoy", "qoq"]
+_SHAPE_TRANSFORMS = ["ma:4", "ma:8", "ewm:4", "normalize", "log", "diff", "cumsum", "winsorize"]
 
 
 def _slots() -> list:
@@ -166,10 +170,21 @@ def _empty_slot(repo, i: int) -> None:
 
 
 def _config_panel(repo, code: str, i: int, slot: dict) -> None:
-    """FR-14 叠图配置面板: 勾选即重绘 (每次 rerun 从控件组装配置)."""
+    """FR-14 叠图配置面板: 勾选即重绘 (每次 rerun 从控件组装配置).
+
+    FEAT-1: 每序列独立公司 (跨公司混搭) + 数据处理变换链 (按序应用, 随模板落库).
+    """
+    from bizlens.series.access import default_transforms_for
+    from bizlens.series.transforms import transform_label
+
     catalog = list_series(repo, code)
     config = slot["config"]
     existing = {f"{sp['category']}:{sp['name']}": sp for sp in config.get("series", [])}
+    codes = repo.watchlist_list()
+    comp_opts = {_CURRENT_COMPANY: _CURRENT_COMPANY}
+    for c in codes:
+        stock = repo.stock_get(c)
+        comp_opts[c] = f"{c} {stock.name}" if stock and stock.name else c
     specs: list[dict] = []
     for cat in ("quotes", "financial", "metric", "segment", "group"):
         current = [sp["name"] for sp in config.get("series", []) if sp["category"] == cat]
@@ -182,7 +197,7 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
             sid = f"{cat}:{name}"
             old = existing.get(sid, {})
             default_freq = old.get("freq", "D" if cat == "quotes" else "Q")
-            c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
+            c1, c2, c3, c4, c5 = st.columns([3, 1, 1, 1, 2])
             c1.caption(_QUOTE_LABELS.get(name, name) if cat == "quotes" else name)
             freq = c2.selectbox(
                 "频率", list(_FREQ_LABELS), index=list(_FREQ_LABELS).index(default_freq),
@@ -199,11 +214,37 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
                 format_func=lambda s: _STYLE_LABELS[s],
                 key=_k(i, f"style_{sid}"), label_visibility="collapsed",
             )
-            specs.append({"category": cat, "name": name, "freq": freq, "axis": axis, "style": style})
+            cur_code = old.get("code") or _CURRENT_COMPANY
+            comp = c5.selectbox(
+                "公司", [_CURRENT_COMPANY] + codes,
+                index=([_CURRENT_COMPANY] + codes).index(cur_code) if cur_code in ([_CURRENT_COMPANY] + codes) else 0,
+                format_func=lambda c: comp_opts.get(c, c),
+                key=_k(i, f"code_{sid}"), label_visibility="collapsed",
+            )
+            # 变换链: 缺省回显自动默认口径 (流量类 TTM); 显式修改后随配置落库
+            base_opts = _SHAPE_TRANSFORMS if cat == "quotes" else _CALIBER_TRANSFORMS + _SHAPE_TRANSFORMS
+            cur_tf = old.get("transforms")
+            if cur_tf is None:
+                cur_tf = default_transforms_for(repo, code, cat, name)
+            opts = base_opts + [t for t in cur_tf if t not in base_opts]
+            t1, t2 = st.columns([1, 5])
+            t1.caption("处理")
+            tf = t2.multiselect(
+                "数据处理 (按序应用)", opts, default=[t for t in cur_tf if t in opts],
+                format_func=transform_label,
+                key=_k(i, f"tf_{sid}"), label_visibility="collapsed",
+            )
+            sp = {"category": cat, "name": name, "freq": freq, "axis": axis, "style": style, "transforms": tf}
+            if comp != _CURRENT_COMPANY:
+                sp["code"] = comp
+            specs.append(sp)
 
     if any(sp.get("freq") == "Q" for sp in specs):
         st.caption("口径: 季频下利润表/现金流量表流量科目与FCF默认 TTM(滚动四季), 资产负债表存量科目保持期末值")
     normalize = st.checkbox("归一化 (起点=100, 跨量纲对比)", value=bool(config.get("normalize", False)), key=_k(i, "norm"))
+    cats = {sp["category"] for sp in specs}
+    if not normalize and "quotes" in cats and cats & {"financial", "metric", "group", "segment"}:
+        st.caption("💡 价格与财务金额量纲差异大: 建议勾选归一化, 或将财务序列放到右轴")
     slot["config"] = {**config, "series": specs, "normalize": normalize}
 
     c1, c2 = st.columns([3, 1])
@@ -221,7 +262,7 @@ def _exclude_panel(i: int, slot: dict) -> None:
     """FR-17 单图数据屏蔽: 每图独立配置屏蔽时间段, 随模板/工作台保存."""
     config = slot["config"]
     excludes = config.get("exclude", [])
-    with st.expander(f"🚫 数据屏蔽 ({len(excludes)} 段) — 剔除情绪异常期, 曲线/统计/参考线均基于剩余数据"):
+    with st.expander(f"🚫 数据屏蔽 ({len(excludes)} 段) — 屏蔽段内数据不参与绘图与统计"):
         changed = False
         kept: list[dict] = []
         for j, r in enumerate(excludes):
@@ -252,7 +293,8 @@ def _stats_expander(repo, code: str, config: dict, start, end) -> None:
         rows = []
         for sp in config["series"]:
             try:
-                s = get_series(repo, code, sp["category"], sp["name"], start, end, sp.get("freq", "D"))
+                s = get_series(repo, code, sp["category"], sp["name"], start, end,
+                               sp.get("freq", "D"), transforms=sp.get("transforms"))
                 s = apply_exclude(s, config.get("exclude"))
                 if s.dropna().empty:
                     continue
@@ -300,15 +342,18 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
 
             render_group_editor(repo, code, i, slot)
 
-    # PE/PS 估值模块: 估值线口径 / 统计窗口 可选 (FR-16 配置化)
-    if config.get("module") in ("pe_valuation", "ps_valuation"):
+    # PE/PS/PB 估值模块: 参考线任意组合 (UI-4) / 统计窗口 可选 (FR-16 配置化)
+    if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation"):
+        from bizlens.charts.modules import BAND_KEYS, _BAND_LABELS, normalize_bands
+
         c1, c2 = st.columns(2)
-        band_opts = {"both": "分位带 + 均值±1σ", "quantile": "仅分位带 (25/50/75)", "sigma": "仅均值±1σ"}
-        cur_bands = config.get("bands", "both")
-        bands = c1.selectbox(
-            "估值参考线", list(band_opts), index=list(band_opts).index(cur_bands),
-            format_func=lambda b: band_opts[b], key=_k(i, "bands"),
+        cur_bands = normalize_bands(config.get("bands", "both"))
+        band_sel = c1.multiselect(
+            "估值参考线 (可任意组合)", list(BAND_KEYS),
+            default=[k for k in BAND_KEYS if cur_bands[k]],
+            format_func=lambda b: _BAND_LABELS[b], key=_k(i, "bands"),
         )
+        bands = {k: k in band_sel for k in BAND_KEYS}
         win_opts = {"all": "全历史", "5y": "近5年", "3y": "近3年"}
         cur_win = config.get("window", "all")
         window = c2.selectbox(

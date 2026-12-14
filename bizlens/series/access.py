@@ -166,6 +166,20 @@ def _financial_statement(repo: Repository, code: str, name: str) -> str:
     return statements[0] if len(statements) == 1 else ""
 
 
+def default_transforms_for(repo: Repository, code: str, category: str, name: str) -> list[str]:
+    """序列默认口径 (UI 面板回显与 get_series 共用): 流量类 → TTM, 其余原值."""
+    from bizlens.series.transforms import default_transforms
+
+    if category == "financial":
+        return default_transforms(statement=_financial_statement(repo, code, name))
+    if category == "metric":
+        return default_transforms(metric=name)
+    if category == "group":
+        mapping = repo.mapping_get(name.split(":", 1)[0])
+        return default_transforms(statement=mapping["statement_type"] if mapping else None)
+    return []
+
+
 def get_series(
     repo: Repository,
     code: str,
@@ -184,33 +198,27 @@ def get_series(
     - 显式列表: 按序应用变换链 (见 series/transforms.py).
     口径类变换 (ttm/single_q/yoy/qoq) 在季频原生序列上、重采样展开之前应用.
     """
-    from bizlens.series.transforms import QUARTERLY_ONLY, apply_transforms, default_transforms, parse_token
+    from bizlens.series.transforms import QUARTERLY_ONLY, apply_transforms, parse_token
 
-    statement: str | None = None
-    metric: str | None = None
     if category == "quotes":
         s, native = _quotes_series(repo, code, name), "D"
     elif category == "financial":
         s, native = _financial_series_by_name(repo, code, name), "Q"
-        statement = _financial_statement(repo, code, name)
     elif category == "metric":
         from bizlens.metrics import compute_series  # 延迟导入避免循环
 
         s, native = compute_series(repo, code, name), "Q"
-        metric = name
     elif category == "segment":
         s, native = _segment_series(repo, code, name), "Q"
     elif category == "group":
         from bizlens.series.grouping import group_series
 
         s, native = group_series(repo, code, name), "Q"
-        mapping = repo.mapping_get(name.split(":", 1)[0])
-        statement = mapping["statement_type"] if mapping else None
     else:
         raise ValueError(f"未知数据类别: {category}")
 
     if transforms is None:
-        transforms = default_transforms(statement=statement, metric=metric)
+        transforms = default_transforms_for(repo, code, category, name)
     tokens = list(transforms)
     for t in tokens:
         parse_token(t)  # 提前校验, 未知变换明确报错

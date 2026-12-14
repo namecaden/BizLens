@@ -10,9 +10,9 @@ from bizlens.charts import BUILTIN_PRESETS, build_figure, seed_builtin_presets
 
 
 def test_seed_idempotent(stocked_repo):
-    assert seed_builtin_presets(stocked_repo) == 10
+    assert seed_builtin_presets(stocked_repo) == 11
     assert seed_builtin_presets(stocked_repo) == 0
-    assert len(stocked_repo.preset_list()) == 10
+    assert len(stocked_repo.preset_list()) == 11
 
 
 def test_seed_upgrades_outdated_builtin(stocked_repo):
@@ -201,11 +201,12 @@ def test_invalid_config(stocked_repo):
 
 
 def test_pe_valuation_bands_configurable(stocked_repo):
-    """估值线口径可选: quantile / sigma / both; 参考线必须画在右轴 y2."""
-    # both (默认): 3 分位 + 均值±1σ 共 6 条
+    """UI-1/4: 默认单轴单序列 PE(TTM), 参考线画估值轴 y; 口径兼容旧字符串."""
+    # both (默认): 3 分位 + 均值±1σ 共 6 条, 单轴 → yref="y"
     fig = build_figure(stocked_repo, "600900", {"module": "pe_valuation", "range": "all"})
+    assert [t.name for t in fig.data] == ["PE(TTM)"]  # 无收盘价/PE静干扰
     assert len(fig.layout.shapes) == 6
-    assert all(sh.yref == "y2" for sh in fig.layout.shapes)  # 右轴 (PE), 非左轴收盘价
+    assert all(sh.yref == "y" for sh in fig.layout.shapes)
     labels = [a.text for a in fig.layout.annotations]
     assert any("均值" in t for t in labels)
     assert any("+1σ" in t and "高估" in t for t in labels)
@@ -229,6 +230,20 @@ def test_pe_valuation_bands_configurable(stocked_repo):
     assert levels[0] == pytest.approx(pe.mean() - pe.std())
     assert levels[1] == pytest.approx(pe.mean())
     assert levels[2] == pytest.approx(pe.mean() + pe.std())
+
+    # 布尔字典任意组合: 只要 25/75 分位 → 2 条
+    fig_d = build_figure(stocked_repo, "600900", {
+        "module": "pe_valuation", "bands": {"p25": True, "p75": True},
+    })
+    assert len(fig_d.layout.shapes) == 2
+
+    # show_price/show_static 开启 → 恢复双轴, 参考线画右轴 y2
+    fig_dual = build_figure(stocked_repo, "600900", {
+        "module": "pe_valuation", "show_price": True, "show_static": True,
+    })
+    names = [t.name for t in fig_dual.data]
+    assert "收盘价" in names and "PE(静)" in names and "PE(TTM)" in names
+    assert all(sh.yref == "y2" for sh in fig_dual.layout.shapes)
 
 
 def test_pe_valuation_window(stocked_repo):
@@ -268,14 +283,14 @@ def test_ps_ttm_point_in_time(stocked_repo):
 
 
 def test_ps_valuation_render_and_bands(stocked_repo):
-    """PS 估值图: 收盘价(左) + PS(TTM)(右) + 参考线画右轴, 口径可配置."""
+    """UI-2: PS 估值图默认单轴单序列 PS(TTM), 参考线画估值轴 y; show_price 可选."""
     _extend_quotes_for_ps(stocked_repo)
     fig = build_figure(stocked_repo, "600900", {"module": "ps_valuation"})
     names = [t.name for t in fig.data]
-    assert "收盘价" in names and "PS(TTM)" in names
+    assert names == ["PS(TTM)"]
     assert "PS估值分析" in fig.layout.title.text
     assert len(fig.layout.shapes) == 6
-    assert all(sh.yref == "y2" for sh in fig.layout.shapes)
+    assert all(sh.yref == "y" for sh in fig.layout.shapes)
 
     from bizlens.charts.modules import ps_ttm_series
 
@@ -285,6 +300,10 @@ def test_ps_valuation_render_and_bands(stocked_repo):
     assert levels[0] == pytest.approx(ps.mean() - ps.std())
     assert levels[1] == pytest.approx(ps.mean())
     assert levels[2] == pytest.approx(ps.mean() + ps.std())
+
+    fig_dual = build_figure(stocked_repo, "600900", {"module": "ps_valuation", "show_price": True})
+    assert "收盘价" in [t.name for t in fig_dual.data]
+    assert all(sh.yref == "y2" for sh in fig_dual.layout.shapes)
 
 
 def test_ps_valuation_exclude(stocked_repo):
