@@ -113,11 +113,16 @@ def render() -> None:
 
     if data is not None:
         st.caption(f"{filing['title']} · 披露日 {filing['announce_date']} · 本地缓存离线可看")
-        b64 = base64.b64encode(data).decode()
-        st.components.v1.html(
-            f'<iframe src="data:application/pdf;base64,{b64}" '
-            f'width="100%" height="800" style="border:none;"></iframe>',
-            height=820, scrolling=False,
-        )
+        if hasattr(st, "pdf"):
+            # st.pdf (streamlit-pdf): 组件内用 PDF.js 渲染. 旧的 data: iframe 方案
+            # 在 Chrome 的 sandboxed iframe 里被禁止显示 PDF, 且大文件受 data: URL 大小限制
+            st.pdf(data, height=800)
+        else:  # 旧版 Streamlit 无 st.pdf 时回退
+            b64 = base64.b64encode(data).decode()
+            st.components.v1.html(
+                f'<iframe src="data:application/pdf;base64,{b64}" '
+                f'width="100%" height="800" style="border:none;"></iframe>',
+                height=820, scrolling=False,
+            )
     else:
         st.caption("未缓存: 点「获取原件」下载后即可内嵌预览; 或直接打开巨潮原文页在线查看")

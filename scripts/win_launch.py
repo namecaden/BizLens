@@ -88,17 +88,22 @@ def start_streamlit(settings: Settings):
     root = Path(__file__).resolve().parent.parent
     app = root / "bizlens" / "ui" / "app.py"
     python = Path(sys.executable)
-    exe = python.with_name("python.exe")  # pythonw → 同目录 python (子进程无需窗口)
+    # 子进程用 pythonw (GUI 子系统) 避免弹出控制台窗口; 缺失时回退 python.exe
+    exe = python.with_name("pythonw.exe")
     if exe.exists():
         python = exe
     env = dict(os.environ)
     env["BIZLENS_DATA_DIR"] = str(settings.data_dir.resolve())
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     log = open(settings.data_dir / "ui_launch.log", "ab")  # noqa: SIM115 - 子进程继承句柄
-    flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED|NEW_PROCESS_GROUP
+    # CREATE_NO_WINDOW|NEW_PROCESS_GROUP: 不弹控制台窗口, 且脱离调用方控制台
+    flags = 0x08000000 | 0x00000200 if os.name == "nt" else 0
     return subprocess.Popen(
         [str(python), "-m", "streamlit", "run", str(app),
-         "--server.port", str(settings.ui_port), "--server.headless", "true"],
+         "--server.port", str(settings.ui_port), "--server.headless", "true",
+         # 关闭匿名统计: Streamlit 启动会写 ~/.streamlit/machine_id_v4, 受限账户/重定向
+         # 用户目录不可写时会导致新会话消息创建失败 (每次 rerun 报错退出)
+         "--browser.gatherUsageStats=false"],
         cwd=str(root), env=env,
         stdout=log, stderr=log, stdin=subprocess.DEVNULL,
         creationflags=flags,

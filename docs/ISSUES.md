@@ -1,7 +1,7 @@
 # BizLens 问题梳理（v1.7 试用反馈）
 
 > **用途**：记录 2026-12-13 在本机（Windows 11 + Python 3.12.10）从零安装并实测 5 家公司后发现的全部问题，供后续迭代修复。
-> **本文档只记录问题与建议，不包含代码修改**。
+> **本文档记录问题与建议；后续轮次（第六节）同时列出已修复项，代码修复见对应 commit**。
 > **AI Declaration**: This document was generated with AI assistance.
 
 ## 测试环境与数据
@@ -253,3 +253,37 @@ python -m venv .venv
 ```
 
 > 若遇到 ENV-2，先设置 `TMP` / `TEMP` 到可写目录再执行 `sync`。
+
+---
+
+## 六、2026-12-14 第二轮反馈（M5.3 / 财报原件 / 启动器之后）
+
+> 本机实测版本：`830ff1b` + 本轮修复；数据：5 家关注公司，财报原件清单 178 条。
+> 6.1 为本轮已修复项，6.2 为仍未解决的剩余问题。
+
+### 6.1 本轮已修复
+
+| 编号 | 问题 | 根因 | 修复 | 文件 |
+|---|---|---|---|---|
+| R-01 | 折线图被柱状图遮挡（「折线在柱状图之后显示」） | Plotly 按图层类型固定 z-order，柱层画在折线层之上，`fig.data` 的添加顺序控制不了遮挡；旧「按 bar→area→line 顺序 add_trace」无效 | 每条 trace 设置 `zorder`（bar=0、area=1、line=2）；`legendrank` 改用配置原始序号 | `bizlens/charts/engine.py` |
+| R-02 | 工作台插入图表后报错退出（每次 rerun） | 每次 `SCRIPT_STARTED` 生成新会话消息时都会读写 `~/.streamlit/machine_id_v4`；受限账户下 `C:\Users\hj\.streamlit` 不可写 → 事件回调 `PermissionError` → 前端收不到新会话消息 | 启动参数加 `--browser.gatherUsageStats=false`，关闭匿名统计，不再写 `~/.streamlit` | `scripts/win_launch.py` |
+| R-03 | 双击 `BizLens.bat` 后一直显示 `python.exe` 控制台窗口 | 启动器把子进程从 `pythonw` 换回控制台子系统的 `python.exe`，只设了 `DETACHED_PROCESS` | 子进程改用 `pythonw.exe`；创建标志改为 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` | `scripts/win_launch.py` |
+| R-04 | 「📑 财报原件」页无法查看 PDF（列表正常、下载成功，预览区空白/一直 Loading） | 预览用 `<iframe src="data:application/pdf;base64,...">` 塞在 Streamlit 组件（sandboxed iframe）里；Chrome 禁止沙箱 iframe 中的原生 PDF 查看器，`data:` URI 还有大小限制 | 改用官方 `st.pdf()`（streamlit-pdf，组件内 PDF.js 渲染），旧版 Streamlit 回退原方案；ui 依赖新增 `streamlit-pdf>=2.0` | `bizlens/ui/page_filings.py`、`pyproject.toml` |
+| R-05 | 更新后新增的内置模板（`PB估值分析`）和改名后的「价格vs营收」不出现 | 内置预设只在 `bizlens init` / 首次建库时播种，旧库不会随代码升级 | 已执行 `bizlens init` 更新为 11 个预设（含 PB估值分析）。**根治见 OPEN-2** | 数据操作 |
+
+**验证**：`pytest -q` → 221 passed, 1 failed（失败项见 OPEN-1）；无头 Chrome 渲染确认折线位于柱层之上、`st.pdf` 能正常显示招商银行 2026Q3 报告；重启 UI 后 `ui_launch.log` 无 `PermissionError`。
+
+### 6.2 剩余问题（待修复）
+
+| 编号 | 问题 | 定位 | 建议 | 严重度 |
+|---|---|---|---|---|
+| OPEN-1 | Windows 上 `tests/test_filings.py::test_ui_filings_download_flow` 失败：`local_path` 存成 `reports\600900\...`（反斜杠），断言期望 `reports/600900/...`；`.db` 跨系统迁移时缓存路径也会对不上 | `bizlens/ui/page_filings.py:36`（`str(dest.relative_to(...))`）、`tests/test_filings.py:310` | 落库统一用 POSIX 分隔符（`.as_posix()`），读取时兼容两种 / 读取时归一化 | 中 |
+| OPEN-2 | 更新版本后内置预设不自动升级：`ensure_db()` 在库已存在时直接 return，只有 `init` 才调 `seed_builtin_presets()`（该函数本身幂等，会自动升级内置模板并清理废弃项） | `scripts/win_launch.py:68-81`、`bizlens/ui/common.py:37-46` | 启动器/首次连接库时幂等调用播种（不覆盖用户模板） | 中 |
+| OPEN-3 | Streamlit 弃用警告刷屏：`use_container_width` 30 处（`width="stretch"/"content"` 替代）；`st.components.v1.html` 仅作旧版回退保留 | `bizlens/ui/*.py`、`bizlens/ui/page_filings.py:120-126` | 批量迁移到 `width=`；用 `st.pdf` / `st.iframe` 取代组件 v1 | 低 |
+| OPEN-4 | `st.pdf` 实际需要 `streamlit-pdf>=2.0`（其要求 streamlit ≥1.51），但 `pyproject.toml` 仍写 `streamlit>=1.35`；旧版 streamlit 下会回退到仍不可用的 data-iframe 预览 | `pyproject.toml` ui extra、`bizlens/ui/page_filings.py:116-126` | 提高 streamlit 下限（如 ≥1.51），或 README 注明；考虑移除失效回退 | 低 |
+| OPEN-5 | 财报原件只能逐份点「获取原件」下载，无批量下载/进度/失败重试；清单较长（178 条）无搜索 | `bizlens/ui/page_filings.py` | 批量下载、失败重试、按报告期搜索（现有类型/年份筛选已可） | 低 |
+| OPEN-6 | 环境可移植性：DSH/受限账户下 Python 子进程不能写 `%LOCALAPPDATA%` / 用户目录（TMP、pip/uv 缓存、streamlit 机器 ID 都受影响）；本次用 `TMP/TEMP` 指工作区 + 关 usage stats 规避，换环境仍可能踩坑 | 环境（非代码缺陷） | 启动器或 README 增加临时目录可写性探测与回退；pip/uv 缓存目录用环境变量指定 | 低 |
+| OPEN-7 | 启动器 watchdog：浏览器 60s 内没连上（首次双击浏览器启动慢/被杀）会回收刚启动的 Streamlit；本轮自动化验证时复现过「服务刚起就退出」 | `scripts/win_launch.py:163-181`、`:252-253` | 首次连接宽限与空闲回收分开计时（如启动后前 N 分钟不回收，或首次连接成功后再开始计时） | 低 |
+| OPEN-8 | Windows 端到端回归仍由用户手工完成（README 里程碑未勾选项）；本轮只验证了上述路径 | — | 按 README「Windows 试用走查清单」再走一遍 | 低 |
+
+**本轮环境备注**：本机运行时需 `TMP=TEMP=G:\dsh_workspace\.tmp`；akshare 在 .venv 中为 1.18.88（新旧接口兼容层已存在，未用 1.20.x 回归）；streamlit 1.68.0 + streamlit-pdf 2.1.0；内嵌 PDF 预览依赖 `streamlit-pdf` 已安装到本机 .venv。

@@ -42,11 +42,14 @@ def _normalize(s: pd.Series) -> pd.Series:
 def _trace(spec: dict, s: pd.Series) -> go.BaseTraceType:
     label = spec.get("label") or spec["name"]
     style = spec.get("style", "line")
+    # UI-9 fix: plotly 按图层类型排序 (bar 层在 scatter 层之上), fig.data 顺序控制不了遮挡;
+    # 用 trace.zorder 让折线/面积永远画在柱之上 (bar=0 < area=1 < line=2).
+    zorder = _STYLE_ORDER.get(style, 2)
     if style == "bar":
-        return go.Bar(x=s.index, y=s.values, name=label)
+        return go.Bar(x=s.index, y=s.values, name=label, zorder=zorder)
     if style == "area":
-        return go.Scatter(x=s.index, y=s.values, name=label, fill="tozeroy", mode="lines")
-    return go.Scatter(x=s.index, y=s.values, name=label, mode="lines")
+        return go.Scatter(x=s.index, y=s.values, name=label, fill="tozeroy", mode="lines", zorder=zorder)
+    return go.Scatter(x=s.index, y=s.values, name=label, mode="lines", zorder=zorder)
 
 
 def build_figure(
@@ -79,12 +82,13 @@ def build_figure(
 
     left_labels: list[str] = []
     right_labels: list[str] = []
-    # UI-9: 按样式分层添加 (bar→area→line), legendrank 保持配置顺序不变
+    # UI-9: 按样式分层添加 (bar→area→line); 实际遮挡由 trace.zorder 决定,
+    # legendrank 用配置原始序号, 保证图例顺序与配置一致
     ordered = sorted(
         enumerate(specs),
         key=lambda t: (_STYLE_ORDER.get(t[1].get("style", "line"), 2), t[0]),
     )
-    for rank, spec in ordered:
+    for orig_idx, spec in ordered:
         # FEAT-1: 序列级公司 (缺省=全局公司) 与变换链 (缺省=自动默认口径)
         target = spec.get("code") or code
         s = get_series(
@@ -104,7 +108,7 @@ def build_figure(
         is_right = spec.get("axis") == "right"
         trace = _trace(spec, s)
         trace.name = label
-        trace.legendrank = rank
+        trace.legendrank = orig_idx
         fig.add_trace(trace, row=1, col=1, secondary_y=is_right)
         (right_labels if is_right else left_labels).append(label)
 
