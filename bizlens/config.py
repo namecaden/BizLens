@@ -22,6 +22,7 @@ class Settings:
     fetch_interval: float = 0.5
     fetch_retries: int = 2
     ui_port: int = 8501
+    ui_idle_grace: float = 60.0  # 双击启动: 浏览器全部关闭 N 秒后自动结束服务 (<=0 关闭)
     metric_expressions: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -56,6 +57,8 @@ def load_settings(config_file: str | Path | None = None) -> Settings:
             settings.fetch_retries = int(data["fetch_retries"])
         if "ui" in data and "port" in data["ui"]:
             settings.ui_port = int(data["ui"]["port"])
+        if "ui" in data and "idle_grace" in data["ui"]:
+            settings.ui_idle_grace = float(data["ui"]["idle_grace"])
         if "metrics" in data:
             settings.metric_expressions = {str(k): str(v) for k, v in data["metrics"].items()}
 

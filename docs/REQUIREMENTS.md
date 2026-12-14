@@ -193,6 +193,8 @@ BizLens/
 │   ├── cli/           # typer（纯数据管理）
 │   ├── ui/            # Streamlit：数据管理 / 四图工作台 / 财报原件 / 报告 / 估值备忘录
 │   └── config.py
+├── scripts/win_launch.py  # Windows 双击启动器：重复打开防护 + 页面全关自动回收（BizLens.bat 调用）
+├── BizLens.bat / CreateDesktopShortcut.bat  # 双击入口 / 桌面快捷方式生成
 ├── tests/  docs/  data/(gitignore)  output/(gitignore)
 ├── config.example.toml  pyproject.toml  README.md
 ```
