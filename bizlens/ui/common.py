@@ -50,6 +50,28 @@ def db_ready() -> bool:
     return load_settings().db_path.exists()
 
 
+_seeded_dbs: set[str] = set()
+
+
+def ensure_builtin_presets() -> None:
+    """OPEN-2: 每进程每库一次幂等播种 —— 代码升级后内置模板自动升级/清理废弃项.
+
+    不覆盖用户模板; 库不存在时跳过 (由初始化流程负责).
+    """
+    settings = load_settings()
+    if not settings.db_path.exists():
+        return
+    key = str(settings.db_path.resolve())
+    if key in _seeded_dbs:
+        return
+    from bizlens.charts.presets import seed_builtin_mappings, seed_builtin_presets
+
+    repo = get_repo()
+    seed_builtin_mappings(repo)
+    seed_builtin_presets(repo)
+    _seeded_dbs.add(key)
+
+
 def sidebar_status() -> None:
     """侧边栏底部常驻数据库状态灯."""
     st.divider()
@@ -62,6 +84,7 @@ def sidebar_status() -> None:
         return
     settings = load_settings()
     ensure_schema(settings.db_url)
+    ensure_builtin_presets()
     repo = get_repo()
     summary = repo.summary()
     rev = current_revision(settings.db_url)

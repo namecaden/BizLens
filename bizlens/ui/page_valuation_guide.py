@@ -160,7 +160,7 @@ def _live_snapshot(repo) -> None:
         rows.append(row)
         dv = get_series(repo, code, "quotes", "dv_ratio", freq="D").dropna()
         row["股息率TTM"] = f"{float(dv.iloc[-1]):.2f}%" if not dv.empty else "—"
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption(
         "分位 = 历史交易日中低于当前值的比例 (全历史, 剔除负值); 数据截至库内最新交易日。"
         "负 PE/PB 显示为 — (无估值意义)。PS 为自算 point-in-time 口径。"
@@ -185,7 +185,7 @@ def render() -> None:
             [(t, r, p, a) for t, r, p, a, _, _ in _COMPANY_GUIDE],
             columns=["公司类型", "代表", "首选估值", "辅助"],
         )
-        st.dataframe(overview, hide_index=True, use_container_width=True)
+        st.dataframe(overview, hide_index=True, width="stretch")
         for typ, rep, primary, aux, why, op in _COMPANY_GUIDE:
             with st.expander(f"{typ} → {primary}"):
                 st.markdown(f"**代表**: {rep} ｜ **辅助**: {aux}\n\n{why}\n\n**BizLens 操作**: {op}")

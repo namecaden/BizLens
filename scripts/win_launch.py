@@ -66,9 +66,11 @@ def wait_ready(
 
 
 def ensure_db(settings: Settings) -> None:
-    """库不存在 → 自动初始化 (等价 bizlens init: 建库+迁移+播种内置预设/方案)."""
-    if settings.db_path.exists():
-        return
+    """幂等初始化: 建库/迁移 + 播种内置预设/方案.
+
+    OPEN-2: 库已存在也执行播种 (函数本身幂等) —— 代码升级后新增/更名的内置模板
+    自动就位并清理废弃项, 用户模板不受影响, 无需手工 bizlens init.
+    """
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     from bizlens.charts.presets import seed_builtin_mappings, seed_builtin_presets
     from bizlens.storage.db import make_engine
@@ -95,6 +97,11 @@ def start_streamlit(settings: Settings):
     env = dict(os.environ)
     env["BIZLENS_DATA_DIR"] = str(settings.data_dir.resolve())
     settings.data_dir.mkdir(parents=True, exist_ok=True)
+    # OPEN-6: 受限账户系统 TEMP 不可写 → 回退 data_dir/tmp (TMP/TEMP/TMPDIR 一并注入子进程)
+    from bizlens.storage.db import ensure_writable_tempdir
+
+    ensure_writable_tempdir(settings.data_dir)
+    env.update({k: os.environ[k] for k in ("TMPDIR", "TEMP", "TMP") if k in os.environ})
     log = open(settings.data_dir / "ui_launch.log", "ab")  # noqa: SIM115 - 子进程继承句柄
     # CREATE_NO_WINDOW|NEW_PROCESS_GROUP: 不弹控制台窗口, 且脱离调用方控制台
     flags = 0x08000000 | 0x00000200 if os.name == "nt" else 0
@@ -165,23 +172,43 @@ def has_client_connections(port: int) -> bool:
     return False
 
 
-def watch_until_idle(port: int, proc, idle_grace: float, interval: float = 2.0) -> None:
+def _stop_service(proc) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except Exception:  # noqa: BLE001 - terminate 无效则强杀
+        proc.kill()
+
+
+def watch_until_idle(
+    port: int,
+    proc,
+    idle_grace: float,
+    interval: float = 2.0,
+    startup_grace: float = 300.0,
+) -> None:
     """守护: 浏览器全部关闭超过 idle_grace 秒 → 结束服务 (避免无控制台后台残留).
 
-    宽限期内重开页面 (连接恢复) → 计时重置, 继续服务; 服务自行退出 → 守护结束.
+    OPEN-7: 首次连接宽限与空闲回收分开计时 —— 浏览器尚未连上过 (首次双击启动慢/
+    被杀) 时, startup_grace (默认 5 分钟) 内不回收; 曾连接成功后再全关, 才按
+    idle_grace 倒计时. 宽限期内重开页面 (连接恢复) → 计时重置; 服务自行退出 → 守护结束.
     """
+    start = time.monotonic()
+    ever_connected = False
     idle_since: float | None = None
     while proc.poll() is None:
+        now = time.monotonic()
         if has_client_connections(port):
+            ever_connected = True
             idle_since = None
-        elif idle_since is None:
-            idle_since = time.monotonic()
-        elif time.monotonic() - idle_since >= idle_grace:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except Exception:  # noqa: BLE001 -  terminate 无效则强杀
-                proc.kill()
+        elif ever_connected:
+            if idle_since is None:
+                idle_since = now
+            elif now - idle_since >= idle_grace:
+                _stop_service(proc)
+                return
+        elif now - start >= startup_grace:
+            _stop_service(proc)  # 从未有浏览器连上, 超过启动宽限 → 回收
             return
         time.sleep(interval)
 

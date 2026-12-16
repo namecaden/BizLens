@@ -72,7 +72,7 @@ def _group_management(i: int, repo, state: dict) -> None:
         "新分组名", key=f"ge_{i}_newname", label_visibility="collapsed",
         placeholder="新分组名, 如: 有息负债",
     )
-    if c2.button("＋ 添加组", key=f"ge_{i}_add", use_container_width=True):
+    if c2.button("＋ 添加组", key=f"ge_{i}_add", width="stretch"):
         name = new_name.strip()
         if not name:
             st.warning("分组名不能为空")
@@ -86,7 +86,7 @@ def _group_management(i: int, repo, state: dict) -> None:
     for j, name in enumerate(list(state["groups"])):
         c1, c2, c3 = st.columns([4, 1, 1])
         c1.caption(f"**{name}** ({len(state['groups'][name])} 科目)")
-        with c2.popover("👁 成员", use_container_width=True):
+        with c2.popover("👁 成员", width="stretch"):
             items = state["groups"][name]
             if items:
                 st.markdown("\n".join(f"- {item_label(it)} (`{it}`)" for it in items))
@@ -103,7 +103,7 @@ def _group_management(i: int, repo, state: dict) -> None:
             c1, c2, c3 = st.columns([2, 2, 1])
             target = c1.selectbox("分组", names, key=f"ge_{i}_rn_pick", label_visibility="collapsed")
             new = c2.text_input("新名称", key=f"ge_{i}_rn_name", label_visibility="collapsed", placeholder="新名称")
-            if c3.button("重命名", key=f"ge_{i}_rn_btn", use_container_width=True):
+            if c3.button("重命名", key=f"ge_{i}_rn_btn", width="stretch"):
                 new = new.strip()
                 if not new or new in state["groups"] or new == UNGROUPED:
                     st.warning("名称为空或已存在")
@@ -199,7 +199,7 @@ def render_group_editor(repo, code: str, i: int, slot: dict) -> None:
             pick = c2.selectbox(
                 "加载已有方案", [m["name"] for m in mappings], key=f"ge_{i}_load_pick",
             )
-            if c3.button("📂 加载", key=f"ge_{i}_load", use_container_width=True):
+            if c3.button("📂 加载", key=f"ge_{i}_load", width="stretch"):
                 m = repo.mapping_get(pick)
                 state["groups"] = {g["name"]: list(g["items"]) for g in m["config"]["groups"]}
                 state["loaded_from"] = m["name"]
@@ -223,7 +223,7 @@ def render_group_editor(repo, code: str, i: int, slot: dict) -> None:
                 fig = build_figure(repo, code, {
                     "module": "structure_bar", "statement": stmt, "groups": groups,
                 })
-                st.plotly_chart(fig, use_container_width=True, key=f"ge_prev_{i}")
+                st.plotly_chart(fig, width="stretch", key=f"ge_prev_{i}")
             except ValueError as exc:
                 st.info(f"预览: {exc}")
         else:
@@ -235,7 +235,7 @@ def render_group_editor(repo, code: str, i: int, slot: dict) -> None:
             label_visibility="collapsed", placeholder="方案名称, 如: 我的负债结构",
             value=state.get("loaded_from") or "",
         )
-        if c2.button("💾 保存方案", key=f"ge_{i}_save", use_container_width=True):
+        if c2.button("💾 保存方案", key=f"ge_{i}_save", width="stretch"):
             if not save_name.strip():
                 st.warning("请填写方案名称")
             elif not groups:

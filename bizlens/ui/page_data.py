@@ -38,7 +38,7 @@ def _watchlist(repo) -> None:
     st.subheader("关注清单")
     col_input, col_btn = st.columns([3, 1])
     new_code = col_input.text_input("股票代码", placeholder="如 600900", label_visibility="collapsed", key="add_code")
-    if col_btn.button("＋ 添加", use_container_width=True) and new_code.strip():
+    if col_btn.button("＋ 添加", width="stretch") and new_code.strip():
         code = new_code.strip()
         if not repo.watchlist_add(code):
             st.info(f"{code} 已在清单中")
@@ -73,14 +73,14 @@ def _watchlist(repo) -> None:
             "行情覆盖": f"{q[0] or '-'} ~ {q[1] or '-'}",
             "最近同步": f"{cov['last_success']:%Y-%m-%d %H:%M}" if cov.get("last_success") else "从未",
         })
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
     c1, c2, c3 = st.columns([2, 2, 1])
-    sync_all = c1.button("🔄 一键同步全部", use_container_width=True)
+    sync_all = c1.button("🔄 一键同步全部", width="stretch")
     sync_codes = c2.multiselect("同步选中公司", codes, label_visibility="collapsed", placeholder="同步选中公司…")
-    do_sync_sel = c2.button("同步选中", use_container_width=True)
+    do_sync_sel = c2.button("同步选中", width="stretch")
     del_codes = c3.multiselect("删除公司", codes, label_visibility="collapsed", placeholder="删除…")
-    if c3.button("删除", use_container_width=True) and del_codes:
+    if c3.button("删除", width="stretch") and del_codes:
         for code in del_codes:
             repo.watchlist_remove(code)
         st.success(f"已移除 {len(del_codes)} 家 (已入库数据保留)")
@@ -136,7 +136,7 @@ def _import_section(repo) -> None:
         st.error(f"解析失败: {exc}")
         return
     st.caption(f"预览 ({len(df)} 行)")
-    st.dataframe(df.head(10), use_container_width=True)
+    st.dataframe(df.head(10), width="stretch")
 
     fields = REQUIRED_FIELDS[data_type] + OPTIONAL_FIELDS[data_type]
     guess = guess_mapping(list(df.columns), data_type)
@@ -183,7 +183,7 @@ def _history(repo) -> None:
             "更新": log.rows_updated,
             "信息": log.message[:80],
         } for log in logs]
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
 
 def render() -> None:

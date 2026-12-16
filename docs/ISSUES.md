@@ -275,6 +275,8 @@ python -m venv .venv
 
 ### 6.2 剩余问题（待修复）
 
+> **状态更新（2026-12-16）**：OPEN-1~7 已在第三轮修复（见第七节）；OPEN-8 仍待用户手工回归。
+
 | 编号 | 问题 | 定位 | 建议 | 严重度 |
 |---|---|---|---|---|
 | OPEN-1 | Windows 上 `tests/test_filings.py::test_ui_filings_download_flow` 失败：`local_path` 存成 `reports\600900\...`（反斜杠），断言期望 `reports/600900/...`；`.db` 跨系统迁移时缓存路径也会对不上 | `bizlens/ui/page_filings.py:36`（`str(dest.relative_to(...))`）、`tests/test_filings.py:310` | 落库统一用 POSIX 分隔符（`.as_posix()`），读取时兼容两种 / 读取时归一化 | 中 |
@@ -287,3 +289,27 @@ python -m venv .venv
 | OPEN-8 | Windows 端到端回归仍由用户手工完成（README 里程碑未勾选项）；本轮只验证了上述路径 | — | 按 README「Windows 试用走查清单」再走一遍 | 低 |
 
 **本轮环境备注**：本机运行时需 `TMP=TEMP=G:\dsh_workspace\.tmp`；akshare 在 .venv 中为 1.18.88（新旧接口兼容层已存在，未用 1.20.x 回归）；streamlit 1.68.0 + streamlit-pdf 2.1.0；内嵌 PDF 预览依赖 `streamlit-pdf` 已安装到本机 .venv。
+
+---
+
+## 七、2026-12-16 第三轮修复（OPEN-1~7，Linux 侧实施）
+
+> 基线：`fd3be72`（Windows 第二轮修复 R-01~R-05）。本轮修复后全量测试 **228 passed**。
+> Windows 机器更新方式：`git pull` + `.venv\Scripts\pip install -e ".[dev,ui]"`（依赖下限变更）。
+
+| 编号 | 修复 | 文件 |
+|---|---|---|
+| OPEN-1 | 缓存路径统一 POSIX：写入 `.as_posix()`；`filing_mark_downloaded` 与读取 (`_filing_dict`) 均把 `\` 归一为 `/`，旧库 Windows 反斜杠记录跨系统迁移后仍可定位缓存 | `bizlens/ui/page_filings.py`、`bizlens/storage/repository.py` |
+| OPEN-2 | 启动即幂等播种：启动器 `ensure_db` 库已存在也执行迁移+播种（内置模板自动升级/清理废弃项，用户模板不受影响）；UI 侧新增 `ensure_builtin_presets()`（每进程每库一次），随侧边栏状态灯触发——双击启动或打开 UI 即完成预设升级，无需手工 `init` | `scripts/win_launch.py`、`bizlens/ui/common.py` |
+| OPEN-3 | 30 处 `use_container_width=True` 全部迁移为 `width="stretch"`，弃用警告清零（测试输出验证） | `bizlens/ui/*.py`（5 个页面/组件文件） |
+| OPEN-4 | ui 依赖下限提升 `streamlit>=1.51`（`st.pdf` 所需）；移除失效的 data-iframe 回退，预览统一 `st.pdf`（streamlit-pdf） | `pyproject.toml`、`bizlens/ui/page_filings.py` |
+| OPEN-5 | 财报原件页新增：① 标题/报告期**搜索框**（与类型/年份筛选叠加）② **批量获取原件**：多选 + 进度条 + 已缓存自动跳过 + 单份失败不中断（失败明细提示，重新勾选失败项即重试） | `bizlens/ui/page_filings.py` |
+| OPEN-6 | 启动器为 Streamlit 子进程探测临时目录可写性：系统 TEMP 不可写自动回退 `data_dir/tmp`（TMP/TEMP/TMPDIR 注入子进程环境）；README 补 pip/uv 缓存目录环境变量指引 | `scripts/win_launch.py`、`README.md` |
+| OPEN-7 | 守护计时分离：浏览器**从未连上**时给 `startup_grace`（默认 5 分钟）不回收（容忍首次双击浏览器启动慢/被杀）；**曾连接成功**后再全关才按 `idle_grace`（默认 60s）倒计时回收 | `scripts/win_launch.py` |
+
+**验证**：
+- 全量 228 passed（新增：路径归一读写、守护启动宽限/超时回收、旧库内置预设自动升级（启动器+UI 两路）、搜索、批量下载成功/失败/重试/跳过）
+- 真实库 `ensure_db` 幂等：11 预设不变、用户数据无损、filings 元数据不受影响
+- Linux 实机冒烟（第二轮已做）：连接探测/守护回收行为符合预期
+
+**剩余**：OPEN-8 Windows 端到端回归（用户手工，按 README「Windows 试用走查清单」；重点验证本轮：双击启动自动升级预设、批量下载、搜索、PDF 预览、关页面 60s 回收/启动宽限）。

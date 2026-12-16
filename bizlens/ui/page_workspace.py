@@ -109,7 +109,7 @@ def _workspace_and_templates(repo) -> None:
     with tab_ws:
         c1, c2 = st.columns([3, 1])
         ws_name = c1.text_input("布局名称", placeholder="如 我的常用视图", key="ws_save_name")
-        if c2.button("💾 保存工作台", use_container_width=True) and ws_name.strip():
+        if c2.button("💾 保存工作台", width="stretch") and ws_name.strip():
             slots = [
                 {"preset": s["preset"], "config": s["config"]} if s else None
                 for s in _slots()
@@ -120,7 +120,7 @@ def _workspace_and_templates(repo) -> None:
         if workspaces:
             c1, c2 = st.columns([3, 1])
             pick = c1.selectbox("恢复布局", [w["name"] for w in workspaces], key="ws_load_pick")
-            if c2.button("📂 恢复", use_container_width=True):
+            if c2.button("📂 恢复", width="stretch"):
                 cfg = repo.preset_get(pick, type_="workspace")["config"]
                 loaded = cfg.get("slots", [])[:_MAX_SLOTS]
                 st.session_state.ws_slots = loaded + [None] * (_MAX_SLOTS - len(loaded))
@@ -130,13 +130,13 @@ def _workspace_and_templates(repo) -> None:
     with tab_tpl:
         presets = repo.preset_list(type_="chart")
         rows = [{"模板": p["name"], "类型": "内置" if p["builtin"] else "用户"} for p in presets]
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         user_presets = [p["name"] for p in presets if not p["builtin"]]
         if user_presets:
             c1, c2, c3 = st.columns([2, 2, 1])
             target = c1.selectbox("用户模板", user_presets, key="tpl_manage_pick")
             new_name = c2.text_input("新名称 (重命名用)", key="tpl_rename")
-            if c3.button("重命名", use_container_width=True) and new_name.strip():
+            if c3.button("重命名", width="stretch") and new_name.strip():
                 cfg = repo.preset_get(target)["config"]
                 try:
                     repo.preset_save(new_name.strip(), cfg)
@@ -256,7 +256,7 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
 
     c1, c2 = st.columns([3, 1])
     tpl_name = c1.text_input("保存为模板 (公司无关, 任意公司可套用)", key=_k(i, "tpl_name"), label_visibility="collapsed", placeholder="模板名称…")
-    if c2.button("保存为模板", key=f"ws_{i}_tpl_save", use_container_width=True) and tpl_name.strip():
+    if c2.button("保存为模板", key=f"ws_{i}_tpl_save", width="stretch") and tpl_name.strip():
         try:
             repo.preset_save(tpl_name.strip(), slot["config"])
             slot["preset"] = tpl_name.strip()
@@ -282,7 +282,7 @@ def _exclude_panel(i: int, slot: dict) -> None:
         c1, c2, c3 = st.columns([2, 2, 1])
         new_start = c1.date_input("屏蔽起", value=None, key=_k(i, "exstart"))
         new_end = c2.date_input("屏蔽止", value=None, key=_k(i, "exend"))
-        if c3.button("＋ 添加", key=f"ws_{i}_exadd", use_container_width=True):
+        if c3.button("＋ 添加", key=f"ws_{i}_exadd", width="stretch"):
             if new_start and new_end and new_start <= new_end:
                 kept.append({"start": str(new_start), "end": str(new_end)})
                 changed = True
@@ -317,7 +317,7 @@ def _stats_expander(repo, code: str, config: dict, start, end) -> None:
             except ValueError:
                 continue
         if rows:
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         else:
             st.caption("所选序列在当前范围内无数据")
 
@@ -378,7 +378,7 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
             st.info("当前范围内无可绘数据")
         else:
             # key 随范围变化: 换范围即重建组件, 重置前端缩放状态, 保证实时按新窗口渲染
-            st.plotly_chart(fig, use_container_width=True, key=f"ws_fig_{i}_{start}_{end}")
+            st.plotly_chart(fig, width="stretch", key=f"ws_fig_{i}_{start}_{end}")
     except ValueError as exc:
         st.warning(f"无法渲染: {exc}")
 
@@ -386,7 +386,7 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
 
     c1, c2, c3 = st.columns([1, 2, 1])
     if not is_module:
-        if c1.button("✏️ 编辑配置" if not editing else "✅ 完成编辑", key=f"ws_edit_btn_{i}", use_container_width=True):
+        if c1.button("✏️ 编辑配置" if not editing else "✅ 完成编辑", key=f"ws_edit_btn_{i}", width="stretch"):
             st.session_state[f"ws_edit_{i}"] = not editing
             st.rerun()
     else:
@@ -400,7 +400,7 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
     if pick != "(保持当前)" and pick != slot["preset"]:
         _load_preset_into_slot(repo, i, pick)
         st.rerun()
-    if c3.button("× 关闭", key=f"ws_close_{i}", use_container_width=True):
+    if c3.button("× 关闭", key=f"ws_close_{i}", width="stretch"):
         _slots()[i] = None
         st.session_state[f"ws_edit_{i}"] = False
         _bump_epoch(i)

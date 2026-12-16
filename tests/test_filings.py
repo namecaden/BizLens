@@ -180,6 +180,17 @@ def test_filings_upsert_idempotent_preserves_cache(repo):
     assert repo.filing_get("600900", "1219403503")["local_path"] is None
 
 
+def test_filing_path_posix_normalization(repo):
+    """OPEN-1: Windows 反斜杠路径写入归一为 POSIX; 旧库反斜杠记录读取时也归一."""
+    rows = FakeSource().filings("600900")
+    repo.upsert_filings("600900", rows)
+    repo.filing_mark_downloaded("600900", "1219403503", "reports\\600900\\2023-12-31_annual.pdf", 9)
+    assert repo.filing_get("600900", "1219403503")["local_path"] == "reports/600900/2023-12-31_annual.pdf"
+    # 模拟旧库遗留: 直接以反斜杠行 upsert (绕过 mark_downloaded)
+    repo.upsert_filings("600900", [{**rows[0], "local_path": "reports\\600900\\legacy.pdf"}])
+    assert repo.filings_list("600900")[0]["local_path"] == "reports/600900/legacy.pdf"
+
+
 def test_filings_list_filter_order(repo):
     rows = FakeSource().filings("600900")
     rows.append({**rows[0], "announcement_id": "200", "report_type": "q1",
@@ -328,3 +339,93 @@ def test_ui_page_switch_cleans_fr_state(ui_env):
     at.sidebar.radio[0].set_value("📦 数据管理").run()
     assert not at.exception
     assert "fr_type" not in at.session_state  # 切页清理 fr_ 前缀
+
+
+# ---------------------------------------------------------------- OPEN-5 搜索/批量
+
+def _add_q1(repo):
+    rows = FakeSource().filings("600900")
+    repo.upsert_filings("600900", [{**rows[0], "announcement_id": "200", "report_type": "q1",
+                                    "period": "2024-03-31", "title": "公司6009002024年第一季度报告",
+                                    "announce_date": "2024-04-29",
+                                    "pdf_url": "http://static.cninfo.com.cn/finalpage/2024-04-29/200.PDF"}])
+
+
+def test_ui_filings_search(ui_env):
+    from streamlit.testing.v1 import AppTest
+
+    repo = _seed_filings(ui_env)
+    _add_q1(repo)
+    at = _goto_filings(AppTest.from_file(APP, default_timeout=30).run())
+    assert not at.exception
+    at.text_input(key="fr_search").set_value("2024").run()
+    assert not at.exception
+    assert len(at.selectbox(key="fr_pick").options) == 1  # 只剩 2024Q1
+    at.text_input(key="fr_search").set_value("季度").run()
+    assert len(at.selectbox(key="fr_pick").options) == 1
+    at.text_input(key="fr_search").set_value("不存在关键词").run()
+    assert not [w for w in at.selectbox if w.key == "fr_pick"]
+
+
+def test_ui_filings_batch_download(ui_env, monkeypatch):
+    """OPEN-5: 批量获取 → 成功/失败混合, 失败不中断, 明细可重试, 已缓存跳过."""
+    from streamlit.testing.v1 import AppTest
+
+    repo = _seed_filings(ui_env)
+    _add_q1(repo)
+
+    def fake_download(url, dest, timeout=120):
+        if url.endswith("1219403503.PDF"):  # 年报模拟失败
+            raise ConnectionError("cninfo 抖动")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"%PDF-fake")
+        return 9
+
+    monkeypatch.setattr("bizlens.ui.page_filings.download_pdf", fake_download)
+    at = _goto_filings(AppTest.from_file(APP, default_timeout=30).run())
+    assert not at.exception
+    # shown 倒序: idx0=2024Q1, idx1=2023年报
+    at.multiselect(key="fr_batch").set_value([0, 1]).run()
+    at.button(key="fr_batch_btn").click().run()
+    assert not at.exception
+    res = at.session_state["fr_batch_result"]
+    assert res["ok"] == 1 and len(res["failures"]) == 1 and res["skipped"] == 0
+    assert repo.filing_get("600900", "200")["local_path"] == "reports/600900/2024-03-31_q1.pdf"
+    assert repo.filing_get("600900", "1219403503")["local_path"] is None
+    assert at.warning  # 失败明细提示
+    # 重试失败项 (恢复网络) → 成功
+    monkeypatch.setattr(
+        "bizlens.ui.page_filings.download_pdf",
+        lambda url, dest, timeout=120: (dest.parent.mkdir(parents=True, exist_ok=True),
+                                        dest.write_bytes(b"%PDF-fake"), 9)[2],
+    )
+    at.multiselect(key="fr_batch").set_value([1]).run()
+    at.button(key="fr_batch_btn").click().run()
+    assert not at.exception
+    res = at.session_state["fr_batch_result"]
+    assert res["ok"] == 1 and res["failures"] == []
+    assert repo.filing_get("600900", "1219403503")["local_path"] is not None
+    # 再选已缓存项 → 跳过不重复下载
+    at.multiselect(key="fr_batch").set_value([0, 1]).run()
+    at.button(key="fr_batch_btn").click().run()
+    res = at.session_state["fr_batch_result"]
+    assert res["ok"] == 0 and res["skipped"] == 2
+
+
+def test_ui_builtin_presets_auto_upgrade(ui_env):
+    """OPEN-2: 旧库废弃内置名 → 打开 UI 即自动清理升级, 无需手工 init."""
+    from streamlit.testing.v1 import AppTest
+
+    from bizlens.config import load_settings
+    from bizlens.storage.db import make_engine
+    from bizlens.storage.repository import Repository
+    from bizlens.ui.common import init_db
+
+    init_db()
+    repo = Repository(make_engine(load_settings().db_url))
+    repo.preset_save("价格vs营收(近8年)", {"range": "8y", "series": []}, builtin=True)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    assert repo.preset_get("价格vs营收(近8年)") is None
+    assert repo.preset_get("价格vs营收") is not None
+    assert repo.preset_get("PB估值分析") is not None

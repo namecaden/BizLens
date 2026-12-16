@@ -137,7 +137,8 @@ class Repository:
             )
             if f is None:
                 raise ValueError(f"公告不存在: {code}/{announcement_id}")
-            f.local_path = local_path
+            # OPEN-1: 统一 POSIX 分隔符 (Windows 写入的 '\' 归一为 '/'), 保证 .db 跨系统迁移可用
+            f.local_path = local_path.replace("\\", "/") if local_path else local_path
             f.size_bytes = size_bytes
             f.downloaded_at = datetime.utcnow()
 
@@ -152,7 +153,8 @@ class Repository:
             "announce_date": f.announce_date,
             "detail_url": f.detail_url,
             "pdf_url": f.pdf_url,
-            "local_path": f.local_path,
+            # OPEN-1: 旧库可能存 Windows 反斜杠路径, 读取时归一为 POSIX
+            "local_path": f.local_path.replace("\\", "/") if f.local_path else f.local_path,
             "size_bytes": f.size_bytes,
             "downloaded_at": f.downloaded_at,
         }

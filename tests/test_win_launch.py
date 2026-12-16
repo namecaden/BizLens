@@ -66,7 +66,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(win, "release_mutex", lambda h: rec.released.append(h))
     monkeypatch.setattr(win, "ensure_db", lambda s: None)
     monkeypatch.setattr(win, "watch_until_idle",
-                        lambda port, proc, grace, interval=2.0: rec.watches.append((port, grace)))
+                        lambda port, proc, grace, **k: rec.watches.append((port, grace)))
     monkeypatch.setattr(win.time, "sleep", lambda s: None)
 
     def _start(s):
@@ -227,7 +227,7 @@ def test_health_ok_variants(monkeypatch):
 
 # ---------------------------------------------------------------- ensure_db
 
-def test_ensure_db_creates_and_idempotent(tmp_path):
+def test_ensure_db_creates_and_seeds(tmp_path):
     settings = Settings(data_dir=tmp_path / "data", ui_port=8599)
     assert not settings.db_path.exists()
     win.ensure_db(settings)
@@ -237,9 +237,29 @@ def test_ensure_db_creates_and_idempotent(tmp_path):
 
     repo = Repository(make_engine(settings.db_url))
     assert len(repo.preset_list()) == 11  # 内置预设已播种
-    mtime = settings.db_path.stat().st_mtime_ns
-    win.ensure_db(settings)  # 已存在 → 不重复初始化
-    assert settings.db_path.stat().st_mtime_ns == mtime
+    repo.preset_save("我的模板", {"series": []})
+    win.ensure_db(settings)  # OPEN-2: 库已存在也幂等播种 (不覆盖用户模板)
+    assert len(repo.preset_list()) == 12
+    assert repo.preset_get("我的模板") is not None
+
+
+def test_ensure_db_upgrades_old_builtin_presets(tmp_path):
+    """OPEN-2: 旧库 (只有迁移无播种 / 含废弃内置名) → ensure_db 自动升级内置模板."""
+    settings = Settings(data_dir=tmp_path / "data", ui_port=8599)
+    settings.data_dir.mkdir(parents=True)
+    from bizlens.storage.db import make_engine
+    from bizlens.storage.migrate import upgrade_to_head
+    from bizlens.storage.repository import Repository
+
+    upgrade_to_head(settings.db_url)  # 只建 schema, 不播种
+    repo = Repository(make_engine(settings.db_url))
+    repo.preset_save("价格vs营收(近8年)", {"range": "8y", "series": []}, builtin=True)
+    assert len(repo.preset_list()) == 1
+    win.ensure_db(settings)
+    assert repo.preset_get("价格vs营收(近8年)") is None  # 废弃内置清理
+    assert repo.preset_get("价格vs营收") is not None
+    assert repo.preset_get("PB估值分析") is not None
+    assert len(repo.preset_list()) == 11
 
 
 # ---------------------------------------------------------------- 连接探测解析
@@ -296,10 +316,32 @@ def test_has_client_connections_probe_failure_conservative(monkeypatch):
 # ---------------------------------------------------------------- 守护 (页面全关自动回收)
 
 def test_watch_kills_after_grace(monkeypatch):
+    """从未有浏览器连上 → 超过启动宽限回收 (OPEN-7)."""
     monkeypatch.setattr(win, "has_client_connections", lambda port: False)
     proc = _WatchProc()
-    win.watch_until_idle(8599, proc, idle_grace=0.05, interval=0.01)
+    win.watch_until_idle(8599, proc, idle_grace=0.05, interval=0.01, startup_grace=0.05)
     assert proc.terminated == 1 and proc.killed == 0
+
+
+def test_watch_never_connected_within_startup_grace(monkeypatch):
+    """OPEN-7: 浏览器还没连上 (启动慢) → 启动宽限内不回收刚起的服务."""
+    monkeypatch.setattr(win, "has_client_connections", lambda port: False)
+
+    class _DieAfter:
+        def __init__(self, n):
+            self.n = n
+            self.terminated = 0
+
+        def poll(self):
+            self.n -= 1
+            return None if self.n > 0 else 0
+
+        def terminate(self):
+            self.terminated += 1
+
+    proc = _DieAfter(5)
+    win.watch_until_idle(8599, proc, idle_grace=0.01, interval=0.001, startup_grace=300)
+    assert proc.terminated == 0  # 服务自行退出, 守护未误杀
 
 
 def test_watch_keeps_service_while_connected(monkeypatch):
