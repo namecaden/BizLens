@@ -110,7 +110,7 @@ def test_workspace_save_and_restore_layout(ui_env):
 
 
 def test_workspace_pe_bands_selector(ui_env):
-    """PE 估值模块: UI-4 参考线多选任意组合 → 配置即时更新 (布尔字典)."""
+    """PE 估值模块: UI-4 v2 两组勾选框 → 整组开/关即时写入配置 (布尔字典)."""
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["ws_slots"] = [
@@ -120,18 +120,30 @@ def test_workspace_pe_bands_selector(ui_env):
     at.run()
     at.sidebar.radio[0].set_value("📈 分析工作台").run()
     assert not at.exception
-    at.multiselect(key="ws_0_e0_bands").set_value(["mean", "sigma_up", "sigma_dn"]).run()
-    assert not at.exception
     from bizlens.charts.modules import normalize_bands
 
+    # both → 两组默认勾选
+    assert at.checkbox(key="ws_0_e0_bandq").value is True
+    assert at.checkbox(key="ws_0_e0_bandsigma").value is True
+    # 取消分位线 → 只剩方差组 (整组 3 条)
+    at.checkbox(key="ws_0_e0_bandq").uncheck().run()
+    assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("sigma")
+    # 再取消方差线 → 无参考线
+    at.checkbox(key="ws_0_e0_bandsigma").uncheck().run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands({})
+    # 勾回分位线 → 整组 3 条全开
+    at.checkbox(key="ws_0_e0_bandq").check().run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("quantile")
     at.selectbox(key="ws_0_e0_window").set_value("5y").run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["window"] == "5y"
 
 
-def test_workspace_ps_bands_selector(ui_env):
-    """PS 估值模块: 与 PE 相同的多选参考线/窗口控件; 旧字符串配置读时归一化."""
+def test_workspace_ps_bands_partial_roundup(ui_env):
+    """PS 估值模块: 旧模板部分勾选 → 向上归整整组 (任一条开 → 组开), 勾选框同步."""
     repo = _seed_file_db(ui_env)
     # PS(TTM) 首个可用日 = 2024-04-30 (2023 年报披露截止), 补充其后行情
     repo.upsert_quotes("600900", [
@@ -140,16 +152,51 @@ def test_workspace_ps_bands_selector(ui_env):
     ])
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["ws_slots"] = [
-        {"preset": "市销率估值分析", "config": {"module": "ps_valuation", "range": "all", "bands": "both", "window": "all"}},
+        {"preset": "市销率估值分析", "config": {
+            "module": "ps_valuation", "range": "all",
+            "bands": {"p25": True, "p75": True}, "window": "all"}},
         None, None, None,
     ]
     at.run()
     at.sidebar.radio[0].set_value("📈 分析工作台").run()
     assert not at.exception
-    at.multiselect(key="ws_0_e0_bands").set_value(["p25", "p75"]).run()
+    from bizlens.charts.modules import normalize_bands
+
+    # p25/p75 部分勾选 → 分位组整组开 (p50 补齐), 方差组关
+    assert at.checkbox(key="ws_0_e0_bandq").value is True
+    assert at.checkbox(key="ws_0_e0_bandsigma").value is False
+    assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("quantile")
+    # 勾上方差组 → 两组全开
+    at.checkbox(key="ws_0_e0_bandsigma").check().run()
     assert not at.exception
-    bands = at.session_state["ws_slots"][0]["config"]["bands"]
-    assert bands["p25"] and bands["p75"] and not bands["p50"] and not bands["mean"]
+    assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("both")
+
+
+def test_workspace_bands_legacy_string_and_template_sync(ui_env):
+    """旧字符串 bands 兼容 + 换模板后勾选框以新模板 config 为权威 (epoch 隔离)."""
+    repo = _seed_file_db(ui_env)
+    repo.preset_save("仅方差线", {"module": "pe_valuation", "bands": "sigma", "window": "all"}, builtin=False)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["ws_slots"] = [
+        {"preset": "PE估值分析", "config": {"module": "pe_valuation", "range": "all", "bands": "quantile", "window": "all"}},
+        None, None, None,
+    ]
+    at.run()
+    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    assert not at.exception
+    # 旧字符串 quantile → 分位组开/方差组关
+    assert at.checkbox(key="ws_0_e0_bandq").value is True
+    assert at.checkbox(key="ws_0_e0_bandsigma").value is False
+    # 换模板 → epoch 递增, 新勾选框状态来自新模板 (sigma), 不被旧 widget 值污染
+    at.selectbox(key="ws_0_e0_switch").set_value("仅方差线").run()
+    assert not at.exception
+    assert at.session_state["ws_epochs"][0] == 1
+    assert at.checkbox(key="ws_0_e1_bandq").value is False
+    assert at.checkbox(key="ws_0_e1_bandsigma").value is True
+    from bizlens.charts.modules import normalize_bands
+
+    # config 保留模板原值 (字符串), 引擎读时归一化; 语义与 sigma 一致
+    assert normalize_bands(at.session_state["ws_slots"][0]["config"]["bands"]) == normalize_bands("sigma")
 
 
 def test_workspace_exclude_panel(ui_env):

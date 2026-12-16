@@ -67,6 +67,15 @@ _BAND_LABELS = {
     "p25": "25分位", "p50": "50分位", "p75": "75分位",
     "mean": "均值", "sigma_up": "均值+1σ", "sigma_dn": "均值-1σ",
 }
+# UI-4 v2: 参考线按组勾选 (勾一组 → 整组全部显示), 组内单条不再单独暴露
+BAND_GROUPS = {
+    "quantile": ("p25", "p50", "p75"),
+    "sigma": ("mean", "sigma_up", "sigma_dn"),
+}
+_BAND_GROUP_LABELS = {
+    "quantile": "分位线 (25/50/75分位)",
+    "sigma": "方差线 (均值 ±1σ)",
+}
 _LEGACY_BANDS = {
     "both": dict.fromkeys(BAND_KEYS, True),
     "quantile": {"p25": True, "p50": True, "p75": True, "mean": False, "sigma_up": False, "sigma_dn": False},

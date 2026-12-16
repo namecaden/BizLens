@@ -349,21 +349,21 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
 
             render_group_editor(repo, code, i, slot)
 
-    # PE/PS/PB 估值模块: 参考线任意组合 (UI-4) / 统计窗口 可选 (FR-16 配置化)
+    # PE/PS/PB 估值模块: 参考线两组勾选框 (分位线/方差线, UI-4 v2) / 统计窗口 可选 (FR-16 配置化)
     if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation"):
-        from bizlens.charts.modules import BAND_KEYS, _BAND_LABELS, normalize_bands
+        from bizlens.charts.modules import BAND_GROUPS, _BAND_GROUP_LABELS, normalize_bands
 
-        c1, c2 = st.columns(2)
         cur_bands = normalize_bands(config.get("bands", "both"))
-        band_sel = c1.multiselect(
-            "估值参考线 (可任意组合)", list(BAND_KEYS),
-            default=[k for k in BAND_KEYS if cur_bands[k]],
-            format_func=lambda b: _BAND_LABELS[b], key=_k(i, "bands"),
-        )
-        bands = {k: k in band_sel for k in BAND_KEYS}
+        # 旧模板部分勾选向上归整: 组内任一条开 → 整组视为开 (不丢已有可见线), 归整写回 config
+        group_on = {g: any(cur_bands[k] for k in keys) for g, keys in BAND_GROUPS.items()}
+        c1, c2, c3 = st.columns([2, 2, 1])
+        q_on = c1.checkbox(_BAND_GROUP_LABELS["quantile"], value=group_on["quantile"], key=_k(i, "bandq"))
+        s_on = c2.checkbox(_BAND_GROUP_LABELS["sigma"], value=group_on["sigma"], key=_k(i, "bandsigma"))
+        on = {"quantile": q_on, "sigma": s_on}
+        bands = {k: on[g] for g, keys in BAND_GROUPS.items() for k in keys}
         win_opts = {"all": "全历史", "5y": "近5年", "3y": "近3年"}
         cur_win = config.get("window", "all")
-        window = c2.selectbox(
+        window = c3.selectbox(
             "统计窗口", list(win_opts), index=list(win_opts).index(cur_win),
             format_func=lambda w: win_opts[w], key=_k(i, "window"),
         )
