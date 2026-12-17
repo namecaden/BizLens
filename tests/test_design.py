@@ -90,3 +90,21 @@ def test_semantic_band_colors_preserved(stocked_repo):
     fig = build_figure(stocked_repo, "600900", preset["config"])
     line_colors = {s.line.color for s in fig.layout.shapes}
     assert {"green", "orange", "red", "gray"} <= line_colors
+
+
+def test_css_injection_smoke(ui_env):
+    """CSS 注入层不破坏 AppTest; 关键选择器存在 (柠檬绿配给/导航指示条/metric 卡)."""
+    from streamlit.testing.v1 import AppTest
+
+    from bizlens.ui.common import init_db
+
+    init_db()
+    app = str(ROOT / "bizlens" / "ui" / "app.py")
+    at = AppTest.from_file(app, default_timeout=30).run()
+    assert not at.exception
+    css = "\n".join(m.value for m in at.markdown if "<style>" in m.value)
+    assert "#e4f222" in css  # 柠檬绿仅 CSS 层配给
+    assert 'section[data-testid="stSidebar"] button[kind="primary"]' in css
+    assert '[data-testid="stMetric"]' in css
+    assert "Segoe UI" in css  # 系统字体栈, 无外网 CDN
+    assert "fonts.googleapis.com" not in css

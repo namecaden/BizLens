@@ -329,3 +329,25 @@ python -m venv .venv
 **验证**：全量 **229 passed**（重写 PE/PS 两组勾选交互测试；新增部分勾选归整、旧字符串兼容+换模板勾选同步测试）；弃用警告保持清零。
 
 **剩余**：随 OPEN-8 一并 Windows 手工走查（估值图勾选分位线/方差线整组显隐、加载旧模板归整行为）。
+
+---
+
+## 九、2026-12-17 体验优化 OPT-2：设计语言 + 总览首页（v1.12）
+
+**诉求（用户）**：参考 VoltAgent/awesome-design-md 优化网站设计页面；经讨论选定 **Ramp 浅色记账本风**（财务产品原生气质、浅色适合看报表、Streamlit 还原度最高），全量实施；结构重设计本轮仅纳入**总览首页 + 导航分组**（工作台布局切换/财报主从布局/数据页 tab 化暂缓）。
+
+**实施**（四批次，独立提交）：
+- **批次1 设计权威+主题**：根目录 `DESIGN.md`（Ramp 原文保留 analyzedBy/source/license 署名 + BizLens 适配附录：三层落地/token 映射/字体替代/金融语义色例外/IA 定义）；`.streamlit/config.toml`（light、炭黑 primary `#1a1919`、白纸/暖石/发丝线、全站字重 400、6px 按钮/8px 卡片、石色侧边栏、表头石色、低饱和 chartCategoricalColors）；`.gitignore` 的 `config.toml` 收窄为根目录（放行主题配置入库）；`bizlens ui` 以项目根为 cwd 启动（任意目录启动均加载主题，不写全局 `~/.streamlit`）
+- **批次2 图表语言**：`bizlens/charts/theme.py` 注册 `bizlens` plotly template（白底/发丝网格 `#e5e7eb`/系统字体栈/石色 hover/左对齐标题），替换 engine/modules 5 处 `plotly_white`；**金融语义色原样保留**（分位绿橙红、σ红绿、红涨绿跌）
+- **批次3 结构+CSS**：`bizlens/ui/navigation.py` 分组导航注册表 + `request_nav` 深链；app.py radio → 分组按钮行（总览/分析/数据/输出），选中态 primary 由 CSS 还原 Ramp ex-app-shell-row（白底+卡片边框+3px 柠檬绿指示条）；新增 `page_overview.py`（公司指标卡三列网格 + PE 全历史分位徽章 + 去分析深链预选 ws_code + 同步全部复用数据页管线 + 估值信号表分位升序 + 最近同步日志 + 空态引导）；`bizlens/ui/theme.py` CSS 注入层（柠檬绿严格配给：主 CTA/导航指示/状态灯；metric 石色卡；eyebrow/分组标题；选择器最小化版本容错）
+- **批次4 测试+文档**：24 处 radio 导航测试迁移至 `goto_page` helper；新增 test_design（主题 tokens/选项合法性/template/语义色/CSS 冒烟）+ test_overview（落地页/空态/徽章/深链/同步/切页清理）；README/REQUIREMENTS（FR-22、8.1/8.1b/8.9、决策记录）同步
+
+**验证**：
+- 全量 **241 passed**（229 基线不回退）
+- 真实库副本全 6 页面冒烟：5 家公司 15 指标卡，徽章分位与既有分析一致（招行 PE 36% 中位）
+- `streamlit config show` 确认主题从项目 `.streamlit/config.toml` 加载；真实服务启动 health ok
+- 静态高保真 HTML 示例（`/tmp/opencode/bizlens_ramp_mockup.html`）先行供用户预览观感
+
+**已知边界**：`st.pdf`/sortables 组件 iframe 内不受 CSS 影响（PDF 预览保持白底）；CSS 层跨 Streamlit 版本可能漂移，核心观感靠 config+template 两层稳定 API 兜底。
+
+**剩余**：随 OPEN-8 一并 Windows 手工走查（新增走查项 1/2：总览深链/同步全部、主题观感与字体回退）。
