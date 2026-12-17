@@ -251,13 +251,21 @@ def test_ui_opens_browser(cli_env, monkeypatch):
             calls["started"] = True
 
     monkeypatch.setattr("threading.Timer", FakeTimer)
-    monkeypatch.setattr("subprocess.call", lambda cmd, env=None: calls.update(cmd=cmd) or 0)
+    monkeypatch.setattr(
+        "subprocess.call",
+        lambda cmd, env=None, cwd=None: calls.update(cmd=cmd, cwd=cwd) or 0,
+    )
     result = runner.invoke(app, ["ui"])
     assert result.exit_code == 0, result.output
     assert calls["timer"][1] == ("http://localhost:8501",)
     assert calls["started"] is True
     assert "streamlit" in " ".join(calls["cmd"])
     assert "自动打开浏览器" in result.output
+    # v1.12: cwd=项目根, 保证 .streamlit/config.toml 主题被加载
+    from pathlib import Path
+
+    root = Path(calls["cwd"])
+    assert (root / ".streamlit" / "config.toml").exists()
 
 
 # ---------------------------------------------------------------- UI 冒烟

@@ -1,0 +1,43 @@
+# BizLens 主题 — Ramp 设计语言 (设计权威见根目录 DESIGN.md)
+# 项目级配置: streamlit 从进程 cwd 读取; CLI/启动器均以项目根为 cwd.
+# 不写全局 ~/.streamlit (Windows 受限账户友好).
+
+[theme]
+base = "light"
+primaryColor = "#1a1919"              # charcoal: 焦点环/选中态 (柠檬绿仅 CSS 层主 CTA/导航指示)
+backgroundColor = "#ffffff"           # canvas 白纸
+secondaryBackgroundColor = "#f4f2f0"  # canvas-soft 暖石
+textColor = "#0c0a08"                 # ink
+borderColor = "#d2cecb"               # hairline
+linkColor = "#0c0a08"
+font = "sans-serif"                   # 精确字体栈 (Segoe UI/YaHei) 由 CSS 层覆盖, 不依赖外网 CDN
+baseFontWeight = 400                  # Ramp: 全站字重 400, 层级靠字号+墨色
+headingFontWeights = [400, 400, 400, 400, 400, 400]
+headingFontSizes = ["1.75rem", "1.375rem", "1.125rem", "1rem", "0.875rem", "0.75rem"]
+metricValueFontWeight = 400
+baseRadius = "8px"                    # 卡片
+buttonRadius = "6px"                  # 按钮/输入
+showWidgetBorder = true               # 输入控件发丝线边框
+showSidebarBorder = true
+dataframeHeaderBackgroundColor = "#f4f2f0"
+dataframeHeaderTextColor = "#6d6c6b"
+dataframeBorderColor = "#d2cecb"
+# 数据序列低饱和色板 (chrome 单色原则对数据可视化例外, 见 DESIGN.md 附录 4)
+chartCategoricalColors = ["#1a1919", "#7a746c", "#a89f91", "#5b6770", "#8a8580", "#4a5560"]
+# alert 四色柔化 (语义方向保留)
+redBackgroundColor = "#fbeae7"
+redTextColor = "#8c2f22"
+greenBackgroundColor = "#e7f2ea"
+greenTextColor = "#2e6b45"
+orangeBackgroundColor = "#faf0e2"
+orangeTextColor = "#8f5a1f"
+blueBackgroundColor = "#e9eef2"
+blueTextColor = "#3d5566"
+
+[theme.sidebar]
+backgroundColor = "#f4f2f0"           # 石色侧边栏
+secondaryBackgroundColor = "#ffffff"  # 选中行白底
+textColor = "#0c0a08"
+borderColor = "#d2cecb"
+primaryColor = "#1a1919"
+headingFontWeights = [400, 400, 400, 400, 400, 400]

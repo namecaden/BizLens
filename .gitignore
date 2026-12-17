@@ -9,8 +9,8 @@ venv/
 data/
 output/
 
-# 本地配置（含个人路径，参考 config.example.toml）
-config.toml
+# 本地配置（含个人路径，参考 config.example.toml）; 仅根目录, .streamlit/config.toml 主题需入库
+/config.toml
 
 # 测试与工具缓存
 .pytest_cache/

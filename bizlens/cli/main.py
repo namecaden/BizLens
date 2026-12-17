@@ -257,6 +257,7 @@ def ui() -> None:
         typer.echo("⚠️ 数据库不存在, 先自动初始化…")
         init()
     app_path = Path(__file__).resolve().parent.parent / "ui" / "app.py"
+    project_root = app_path.parents[2]  # .streamlit/config.toml 主题从 cwd 读取
     env = dict(os.environ)
     env["BIZLENS_DATA_DIR"] = str(settings.data_dir.resolve())
     url = f"http://localhost:{settings.ui_port}"
@@ -268,7 +269,7 @@ def ui() -> None:
         subprocess.call(
             [sys.executable, "-m", "streamlit", "run", str(app_path),
              "--server.port", str(settings.ui_port), "--server.headless", "true"],
-            env=env,
+            env=env, cwd=str(project_root),
         )
     )
 

@@ -21,6 +21,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from bizlens.charts.theme import TEMPLATE_NAME
 from bizlens.series.access import apply_exclude, get_series, resolve_range
 from bizlens.storage.repository import Repository
 
@@ -114,7 +115,7 @@ def build_figure(
 
     fig.update_layout(
         title=config.get("title") or f"{code} 组合分析",
-        template="plotly_white",
+        template=TEMPLATE_NAME,
         hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
         height=420,

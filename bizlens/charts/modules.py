@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from sqlalchemy import select
 
+from bizlens.charts.theme import TEMPLATE_NAME
 from bizlens.series.access import _quotes_series, apply_exclude, financial_series, get_series
 from bizlens.storage.models import BusinessSegment
 from bizlens.storage.repository import Repository
@@ -166,7 +167,7 @@ def _valuation_figure(
     window_label = _VALUATION_LABELS["window"].get(window, "全历史")
     fig.update_layout(
         title=config.get("title") or f"{title} · {_bands_label(bands)} · 统计窗口: {window_label}",
-        template="plotly_white", hovermode="x unified", height=420,
+        template=TEMPLATE_NAME, hovermode="x unified", height=420,
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
     if dual:
@@ -342,7 +343,7 @@ def segments_composition(
         fig.add_trace(go.Bar(x=pivot.index, y=pivot[seg].values * 100.0, name=seg))
     fig.update_layout(
         title=config.get("title") or f"{code} 主营构成 ({classify})",
-        barmode="stack", template="plotly_white", height=420,
+        barmode="stack", template=TEMPLATE_NAME, height=420,
         yaxis_title="营收占比 %", hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
@@ -380,7 +381,7 @@ def multi_compare(
         fig.add_trace(go.Scatter(x=norm.index, y=norm.values, name=label, mode="lines"))
     fig.update_layout(
         title=config.get("title") or f"{spec['name']} 多公司对比",
-        template="plotly_white", hovermode="x unified", height=420,
+        template=TEMPLATE_NAME, hovermode="x unified", height=420,
         yaxis_title="归一化 (起点=100)",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
@@ -449,7 +450,7 @@ def structure_bar(
         ))
     fig.update_layout(
         title=config.get("title") or f"{code} {STATEMENT_LABELS.get(statement, statement)}结构 · {source_label}",
-        barmode="stack", template="plotly_white", height=420,
+        barmode="stack", template=TEMPLATE_NAME, height=420,
         yaxis_title="金额 (元)", hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
