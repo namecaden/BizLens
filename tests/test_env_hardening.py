@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from bizlens.cli.main import app
 from bizlens.storage.db import ensure_writable_tempdir, make_engine
+from tests.helpers import goto_page
 
 runner = CliRunner()
 APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
@@ -160,7 +161,7 @@ def test_slot_close_and_switch_take_effect(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     # 换模板 → 配置立即替换为新模板
     at.selectbox(key="ws_0_e0_switch").set_value("PE估值分析").run()
@@ -196,16 +197,16 @@ def test_page_switch_cleans_widget_state(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     assert "ws_0_e0_sel_quotes" in at.session_state or at.session_state["ws_slots"][0]
     # 切到数据管理 → 工作台 widget 状态被清理, 布局保留
-    at.sidebar.radio[0].set_value("📦 数据管理").run()
+    goto_page(at, "📦 数据管理")
     assert not at.exception
     assert at.title[0].value == "📦 数据管理"
     assert "ws_0_e0_sel_quotes" not in at.session_state
     assert at.session_state["ws_slots"][0] is not None  # 布局跨页保留
     # 切回工作台 → 正常重建, 无残留异常
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["series"][0]["name"] == "close"

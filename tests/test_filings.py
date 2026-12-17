@@ -10,6 +10,7 @@ import pytest
 from bizlens import filings as fl
 from bizlens.pipeline import DATA_TYPES, fetch_and_store
 from tests.conftest import FakeSource
+from tests.helpers import goto_page
 
 APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
 
@@ -245,7 +246,7 @@ def _seed_filings(ui_env):
 
 
 def _goto_filings(at):
-    at.sidebar.radio[0].set_value("📑 财报原件").run()
+    goto_page(at, "📑 财报原件")
     return at
 
 
@@ -336,7 +337,7 @@ def test_ui_page_switch_cleans_fr_state(ui_env):
     at = _goto_filings(AppTest.from_file(APP, default_timeout=30).run())
     assert not at.exception
     assert "fr_type" in at.session_state
-    at.sidebar.radio[0].set_value("📦 数据管理").run()
+    goto_page(at, "📦 数据管理")
     assert not at.exception
     assert "fr_type" not in at.session_state  # 切页清理 fr_ 前缀
 

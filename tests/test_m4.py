@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from bizlens.cli.main import app
 from bizlens.sources.akshare_source import AkshareSource, dividend_events, dv_ttm_series
 from tests.conftest import FakeSource
+from tests.helpers import goto_page
 
 runner = CliRunner()
 
@@ -288,7 +289,7 @@ def test_workspace_bank_hint(ui_env):
     ])
     app_path = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
     at = AppTest.from_file(app_path, default_timeout=30).run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     assert any("PB" in info.value for info in at.info)  # 银行估值提示
 
@@ -320,5 +321,5 @@ def test_workspace_quote_new_fields(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception  # 股息率+成交量自由叠图可渲染

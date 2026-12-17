@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 
 from bizlens.storage.db import make_engine
 from bizlens.storage.repository import Repository
+from tests.helpers import goto_page
 
 APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
 
@@ -48,6 +49,7 @@ def test_data_page(ui_env):
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
+    goto_page(at, "📦 数据管理")
     assert at.title[0].value == "📦 数据管理"
     assert len(at.metric) == 4
 
@@ -66,7 +68,7 @@ def test_workspace_with_preset_slot(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     # 槽位1有图, 其余为空位选择器
     assert at.session_state["ws_slots"][0]["preset"] == "市场表现"
@@ -81,7 +83,7 @@ def test_workspace_free_overlay_panel(ui_env):
     ]
     at.session_state["ws_edit_0"] = True
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     # 勾选收盘价序列 → 配置即时更新 (勾选即渲染)
     at.multiselect(key="ws_0_e0_sel_quotes").set_value(["close"]).run()
@@ -99,7 +101,7 @@ def test_workspace_save_and_restore_layout(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     at.text_input(key="ws_save_name").set_value("测试布局").run()
     # 保存工作台按钮 (无 key, 按标签定位)
@@ -118,7 +120,7 @@ def test_workspace_pe_bands_selector(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     from bizlens.charts.modules import normalize_bands
 
@@ -158,7 +160,7 @@ def test_workspace_ps_bands_partial_roundup(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     from bizlens.charts.modules import normalize_bands
 
@@ -182,7 +184,7 @@ def test_workspace_bands_legacy_string_and_template_sync(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     # 旧字符串 quantile → 分位组开/方差组关
     assert at.checkbox(key="ws_0_e0_bandq").value is True
@@ -211,7 +213,7 @@ def test_workspace_exclude_panel(ui_env):
         None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     import datetime
 
@@ -234,7 +236,7 @@ def test_valuation_guide_page(ui_env):
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
-    at.sidebar.radio[0].set_value("📚 估值备忘录").run()
+    goto_page(at, "📚 估值备忘录")
     assert not at.exception
     assert at.title[0].value == "📚 估值备忘录"
     assert len(at.tabs) == 4
@@ -259,7 +261,7 @@ def test_workspace_structure_editor(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     # 打开编辑器 (默认拖拽模式在 AppTest 中返回初始值, 不应报错)
     at.button(key="ws_ge_btn_0").click().run()
@@ -294,7 +296,7 @@ def test_workspace_structure_builtin_preset(ui_env):
         None, None, None,
     ]
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception  # 夹具无负债叶子科目 → 渲染警告, 不抛异常
 
 
@@ -302,7 +304,7 @@ def test_report_page_generate(ui_env):
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
-    at.sidebar.radio[0].set_value("📄 报告导出").run()
+    goto_page(at, "📄 报告导出")
     assert not at.exception
     gen = next(b for b in at.button if b.label == "生成报告")
     gen.click().run()

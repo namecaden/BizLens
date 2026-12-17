@@ -10,6 +10,7 @@ import pytest
 
 from bizlens.charts import build_figure
 from bizlens.charts.modules import normalize_bands, pb_parent_series
+from tests.helpers import goto_page
 
 APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
 
@@ -193,7 +194,7 @@ def test_ui_transform_chain_saved(ui_env):
     ]
     at.session_state["ws_edit_0"] = True
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     at.multiselect(key="ws_0_e0_sel_financial").set_value(["income.OPERATE_INCOME"]).run()
     assert not at.exception
@@ -219,7 +220,7 @@ def test_ui_cross_company_select(ui_env):
     ]
     at.session_state["ws_edit_0"] = True
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     at.multiselect(key="ws_0_e0_sel_quotes").set_value(["close"]).run()
     assert not at.exception

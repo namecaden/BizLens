@@ -12,6 +12,7 @@ from bizlens.charts import build_figure, seed_builtin_presets
 from bizlens.charts.presets import BUILTIN_PRESETS
 from bizlens.series.access import resolve_range
 from bizlens.ui.common import DEFAULT_RANGE_LABEL, RANGE_OPTIONS, resolve_ui_range
+from tests.helpers import goto_page
 
 APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
 
@@ -115,7 +116,7 @@ def test_ui_default_range_8y(ui_env):
     _seed(ui_env)
     at = _at_with_slot()
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     assert at.selectbox(key="ws_range").value == "近8年"
 
@@ -126,7 +127,7 @@ def test_ui_stale_range_value_recovered(ui_env):
     at = _at_with_slot()
     at.session_state["ws_range"] = "近3年"
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     assert at.selectbox(key="ws_range").value == "近8年"
 
@@ -136,7 +137,7 @@ def test_ui_range_switch_realtime(ui_env):
     _seed(ui_env)
     at = _at_with_slot()
     at.run()
-    at.sidebar.radio[0].set_value("📈 分析工作台").run()
+    goto_page(at, "📈 分析工作台")
     assert not at.exception
     for label in ("全部", "近1年", "近5年"):
         at.selectbox(key="ws_range").set_value(label).run()
