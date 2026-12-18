@@ -379,3 +379,16 @@ python -m venv .venv
 - **测试**：`test_range` 重写为顶部日期输入/子图窗口继承与覆盖/自定义/切回清理/`_resolve_slot_range` 语义；`test_charts` 参考线跟随显示范围（旧 `window` 字段不再生效）；`test_ui` 子图窗口下拉。全量 **244 passed**。
 
 **边界说明**：旧模板遗留的 `window`（统计窗口）/ `range` 字段被忽略（UI 传入显式范围优先）；报告导出页仍保留自己的范围下拉（本轮未改）。
+
+---
+
+## 十二、2026-12-18 黑色 cmd 窗口持续闪现
+
+**现象**：UI 运行期间有一个进程一直在跑，并且黑色控制台窗口大约每 2 秒闪一下。
+
+**根因**：启动器的 watch 守护（`scripts/win_launch.py: watch_until_idle → has_client_connections`）每 2 秒调用一次 `netstat -ano` 探测浏览器连接；启动器进程是 `pythonw`（GUI 子系统，无控制台），而 `netstat.exe` 是控制台程序，`subprocess.run` 未传 `creationflags` → Windows 为每次探测新建一个可见控制台窗口（conhost），表现为 cmd 黑框不停闪现。
+
+**修复**：`netstat` 子进程加 `creationflags=0x08000000`（`CREATE_NO_WINDOW`）。探测逻辑不变（仍每 2 秒检查、仍走 IPv6 修复后的 `netstat -ano`）。回归测试 `test_has_client_connections_probe_covers_ipv6` 增加 `creationflags` 断言。
+**验证**：实测新启动的 `netstat` 仍有执行，但 `MainWindowHandle=0`、无 conhost 子进程；UI 健康检查 ok；`tests/test_win_launch.py` 25 passed。
+
+**说明**：常驻的 pythonw 进程是启动器的守护进程（页面关闭 60 秒后自动退出），属设计行为；闪窗来自它每 2 秒拉起的 netstat，现已隐藏。

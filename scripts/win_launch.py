@@ -118,7 +118,7 @@ def start_streamlit(settings: Settings):
 
 
 def _parse_netstat_windows(text: str, port: int) -> bool:
-    """Windows `netstat -ano -p tcp` 输出 → 本地端口上是否有 ESTABLISHED 客户端连接."""
+    """Windows `netstat -ano` 输出 → 本地端口上是否有 ESTABLISHED 客户端连接."""
     for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 4 and parts[0].upper() == "TCP" and parts[3].upper() == "ESTABLISHED":
@@ -148,8 +148,11 @@ def has_client_connections(port: int) -> bool:
         try:
             # 不能加 -p tcp: 它只列 IPv4 连接, 浏览器走 localhost 时会连 [::1] (IPv6),
             # 探测不到 → watchdog 误判页面全关, 长时间同步中途把服务回收 (同步"崩溃")
+            # CREATE_NO_WINDOW: pythonw 是 GUI 进程, 直接起 netstat(控制台程序) 会每 2 秒
+            # 弹一次黑色控制台窗口; 必须传隐藏标志 (守护进程每 2 秒探测一次)
             out = subprocess.run(
-                ["netstat", "-ano"], capture_output=True, text=True, timeout=10
+                ["netstat", "-ano"], capture_output=True, text=True, timeout=10,
+                creationflags=0x08000000,  # CREATE_NO_WINDOW
             ).stdout
         except Exception:  # noqa: BLE001
             return True

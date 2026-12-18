@@ -310,6 +310,7 @@ def test_has_client_connections_probe_covers_ipv6(monkeypatch):
 
     def fake_run(args, **kwargs):
         captured["args"] = list(args)
+        captured["kwargs"] = kwargs
 
         class R:
             stdout = "  TCP    [::1]:8501    [::1]:52344    ESTABLISHED    4321\n"
@@ -319,6 +320,8 @@ def test_has_client_connections_probe_covers_ipv6(monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert win.has_client_connections(8501) is True
     assert captured["args"] == ["netstat", "-ano"]  # 不带 -p tcp (会漏 IPv6)
+    # pythonw 下必须传 CREATE_NO_WINDOW, 否则每 2 秒探测都会闪一个控制台窗口
+    assert captured["kwargs"].get("creationflags") == 0x08000000
 
 
 def test_has_client_connections_probe_failure_conservative(monkeypatch):
