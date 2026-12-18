@@ -106,15 +106,12 @@ def _bands_label(bands: dict) -> str:
 
 def _valuation_bands(
     fig: go.Figure, valid: pd.Series, config: dict, precision: int = 1, yref: str = "y2",
-) -> tuple[dict, str]:
-    """估值参考线 (PE/PS/PB 共用): bands 布尔字典任意组合, window=all/5y/3y.
+) -> dict:
+    """估值参考线 (PE/PS/PB 共用): bands 布尔字典任意组合.
 
-    统计基于传入的 valid 序列 (调用方需已应用屏蔽/范围); yref 指定估值轴 (双轴 y2 / 单轴 y).
+    统计基于传入的 valid 序列 (调用方需已应用屏蔽/范围), 也就是图上实际显示的时间段;
+    yref 指定估值轴 (双轴 y2 / 单轴 y).
     """
-    window = config.get("window", "all")
-    if window in ("3y", "5y") and not valid.empty:
-        cutoff = valid.index.max() - pd.DateOffset(years=int(window[0]))
-        valid = valid[valid.index >= cutoff]
     bands = normalize_bands(config.get("bands", "both"))
     if not valid.empty:
         for key, q, color in [("p25", 0.25, "green"), ("p50", 0.5, "orange"), ("p75", 0.75, "red")]:
@@ -129,12 +126,7 @@ def _valuation_bands(
                 _pe_hline(fig, mu + sd, "red", "dashdot", f"+1σ {mu + sd:.{precision}f} (高估)", yref)
             if bands["sigma_dn"]:
                 _pe_hline(fig, mu - sd, "green", "dashdot", f"-1σ {mu - sd:.{precision}f} (低估)", yref)
-    return bands, window
-
-
-_VALUATION_LABELS = {
-    "window": {"all": "全历史", "3y": "近3年", "5y": "近5年"},
-}
+    return bands
 
 
 def _valuation_figure(
@@ -163,10 +155,9 @@ def _valuation_figure(
         fig.add_trace(go.Scatter(x=main.index, y=main.values, name=main_label, mode="lines"))
         yref = "y"
 
-    bands, window = _valuation_bands(fig, main.dropna(), config, precision=precision, yref=yref)
-    window_label = _VALUATION_LABELS["window"].get(window, "全历史")
+    bands = _valuation_bands(fig, main.dropna(), config, precision=precision, yref=yref)
     fig.update_layout(
-        title=config.get("title") or f"{title} · {_bands_label(bands)} · 统计窗口: {window_label}",
+        title=config.get("title") or f"{title} · {_bands_label(bands)}",
         template=TEMPLATE_NAME, hovermode="x unified", height=420,
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
@@ -191,7 +182,7 @@ def pe_valuation(
     config 选项:
     - show_price / show_static: 可选叠加收盘价 / PE静 (默认关, 开启后恢复双轴)
     - bands: 布尔字典任意组合 (兼容旧 both/quantile/sigma 字符串)
-    - window: "all" (默认) / "5y" / "3y" — 参考线统计窗口 (消除估值时代混合)
+    参考线统计基于图表实际显示的时间段 (时间窗口由工作台顶部/子图配置决定).
     """
     pe_ttm = get_series(repo, code, "quotes", "pe_ttm", start, end, "D")
     excludes = config.get("exclude")
@@ -219,7 +210,7 @@ def ps_valuation(
 
     适用于利润波动大/亏损但营收稳定的公司 (如周期底部的比亚迪).
     PS(TTM) = 总市值 / TTM 营业收入, 自算 point-in-time (无未来函数).
-    config 选项与 PE 估值一致: show_price / bands / window / exclude.
+    config 选项与 PE 估值一致: show_price / bands / exclude.
     """
     ps = ps_ttm_series(repo, code)
     if start is not None:
@@ -274,7 +265,7 @@ def pb_valuation(
     """PB 估值分析 (市净率, UI-3): 默认单轴单序列 PB(归母) + 参考线.
 
     PB = 总市值 / (归母净资产 - 其他权益工具), point-in-time 自算; 金融/重资产行业主锚.
-    config 选项与 PE/PS 估值一致: show_price / bands / window / exclude.
+    config 选项与 PE/PS 估值一致: show_price / bands / exclude.
     """
     pb = pb_parent_series(repo, code)
     if start is not None:

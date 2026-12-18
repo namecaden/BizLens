@@ -112,41 +112,87 @@ def _at_with_slot():
     return at
 
 
+def _default_span():
+    end = pd.Timestamp.today().normalize()
+    return (end - pd.DateOffset(years=8)).date(), end.date()
+
+
 def test_ui_default_range_8y(ui_env):
+    """顶部不再是下拉框: 起/止日期直接调整, 默认近8年."""
     _seed(ui_env)
     at = _at_with_slot()
     at.run()
     goto_page(at, "📈 分析工作台")
     assert not at.exception
-    assert at.selectbox(key="ws_range").value == "近8年"
+    d_start, d_end = _default_span()
+    assert at.date_input(key="ws_start").value == d_start
+    assert at.date_input(key="ws_end").value == d_end
 
 
-def test_ui_stale_range_value_recovered(ui_env):
-    """旧会话残留已下架选项 (近3年) → 兜底重置默认, 不抛异常."""
+def test_ui_stale_range_state_recovered(ui_env):
+    """旧会话残留 (ws_start=None / 已下架下拉 ws_range) → 兜底重置默认, 不抛异常."""
     _seed(ui_env)
     at = _at_with_slot()
     at.session_state["ws_range"] = "近3年"
+    at.session_state["ws_start"] = None
     at.run()
     goto_page(at, "📈 分析工作台")
     assert not at.exception
-    assert at.selectbox(key="ws_range").value == "近8年"
+    d_start, _ = _default_span()
+    assert at.date_input(key="ws_start").value == d_start
 
 
 def test_ui_range_switch_realtime(ui_env):
-    """范围切换 (全部/近1年/自定义) 即时重渲染, 无异常."""
+    """顶部起/止日期即时生效, 无异常."""
     _seed(ui_env)
     at = _at_with_slot()
     at.run()
     goto_page(at, "📈 分析工作台")
     assert not at.exception
-    for label in ("全部", "近1年", "近5年"):
-        at.selectbox(key="ws_range").set_value(label).run()
-        assert not at.exception, label
-    at.selectbox(key="ws_range").set_value("自定义").run()
-    assert not at.exception
-    # 自定义未填日期 = 开放边界, 不报错
     at.date_input(key="ws_start").set_value(datetime.date(2024, 1, 1)).run()
     assert not at.exception
     at.date_input(key="ws_end").set_value(datetime.date(2024, 1, 31)).run()
     assert not at.exception
     assert at.session_state["ws_start"] == datetime.date(2024, 1, 1)
+    assert at.session_state["ws_end"] == datetime.date(2024, 1, 31)
+
+
+def test_ui_slot_time_window_inherit_and_override(ui_env):
+    """子图时间窗口: 未设置跟随顶部; 设置后按子图配置; 可切回跟随."""
+    _seed(ui_env)
+    at = _at_with_slot()
+    at.run()
+    goto_page(at, "📈 分析工作台")
+    assert not at.exception
+    assert at.selectbox(key="ws_0_e0_tw").value == "inherit"
+    # 子图独立窗口
+    at.selectbox(key="ws_0_e0_tw").set_value("all").run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][0]["config"]["time_window"] == "all"
+    # 自定义起止日期
+    at.selectbox(key="ws_0_e0_tw").set_value("custom").run()
+    assert not at.exception
+    at.date_input(key="ws_0_e0_tw_start").set_value(datetime.date(2024, 1, 1)).run()
+    assert not at.exception
+    cfg = at.session_state["ws_slots"][0]["config"]
+    assert cfg["time_window"] == "custom" and cfg["time_start"] == "2024-01-01"
+    # 切回跟随顶部 → 清理子图窗口配置
+    at.selectbox(key="ws_0_e0_tw").set_value("inherit").run()
+    assert not at.exception
+    cfg = at.session_state["ws_slots"][0]["config"]
+    assert "time_window" not in cfg and "time_start" not in cfg and "time_end" not in cfg
+
+
+def test_resolve_slot_range_semantics():
+    """未设置 → 用顶部范围; 相对窗口/全历史/自定义 → 用子图配置."""
+    from bizlens.ui.page_workspace import _resolve_slot_range
+
+    gs, ge = pd.Timestamp("2024-01-01"), pd.Timestamp("2024-12-31")
+    assert _resolve_slot_range({}, gs, ge) == (gs, ge)
+    assert _resolve_slot_range({"time_window": "inherit"}, gs, ge) == (gs, ge)
+    assert _resolve_slot_range({"time_window": "all"}, gs, ge) == (None, None)
+    s, e = _resolve_slot_range({"time_window": "5y"}, gs, ge)
+    assert e == pd.Timestamp.today().normalize() and s == e - pd.DateOffset(years=5)
+    assert _resolve_slot_range(
+        {"time_window": "custom", "time_start": "2024-02-01", "time_end": "2024-03-01"}, gs, ge
+    ) == (pd.Timestamp("2024-02-01"), pd.Timestamp("2024-03-01"))

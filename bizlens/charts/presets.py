@@ -69,9 +69,9 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
             ],
         },
     ),
-    ("PE估值分析", {"module": "pe_valuation", "bands": "both", "window": "all"}),
-    ("市销率估值分析", {"module": "ps_valuation", "bands": "both", "window": "all"}),
-    ("PB估值分析", {"module": "pb_valuation", "bands": "both", "window": "all"}),
+    ("PE估值分析", {"module": "pe_valuation", "bands": "both"}),
+    ("市销率估值分析", {"module": "ps_valuation", "bands": "both"}),
+    ("PB估值分析", {"module": "pb_valuation", "bands": "both"}),
     ("资产负债结构", {"module": "structure_bar", "mapping": "负债结构示例"}),
     ("主营构成", {"module": "segments_composition", "classify_type": "按产品分类"}),
     (

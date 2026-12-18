@@ -27,7 +27,7 @@ def test_seed_upgrades_outdated_builtin(stocked_repo):
         p.config = '{"module": "pe_valuation", "range": "all"}'
     assert seed_builtin_presets(stocked_repo) == 0  # 无新增
     cfg = stocked_repo.preset_get("PE估值分析")["config"]
-    assert cfg["bands"] == "both" and cfg["window"] == "all"  # 已升级
+    assert cfg["bands"] == "both" and "window" not in cfg and "range" not in cfg  # 已升级
 
 
 def test_preset1_price_vs_revenue(stocked_repo):
@@ -246,18 +246,22 @@ def test_pe_valuation_bands_configurable(stocked_repo):
     assert all(sh.yref == "y2" for sh in fig_dual.layout.shapes)
 
 
-def test_pe_valuation_window(stocked_repo):
-    """统计窗口: 近3年参考线只用窗口内数据 (假数据 2024 年, 窗口裁剪后为空则不画线)."""
+def test_pe_valuation_reference_follows_displayed_range(stocked_repo):
+    """参考线统计基于图上实际显示的时间段; 旧 window 配置字段不再生效."""
     import pandas as pd
 
     from bizlens.series.access import get_series
 
     pe = get_series(stocked_repo, "600900", "quotes", "pe_ttm", freq="D").dropna()
-    # 窗口以序列末端为锚: 数据止于 2024-03, 近3年窗口覆盖全部假数据 → 与全历史一致
-    fig = build_figure(stocked_repo, "600900", {"module": "pe_valuation", "bands": "sigma", "window": "3y"})
+    # 显式时间范围 (子图/顶部时间窗口) → 参考线只用范围内的数据
+    fig = build_figure(
+        stocked_repo, "600900", {"module": "pe_valuation", "bands": "sigma", "window": "3y"},
+        start="2024-02-01", end="2024-03-31",
+    )
+    pe_win = pe[(pe.index >= pd.Timestamp("2024-02-01")) & (pe.index <= pd.Timestamp("2024-03-31"))]
     levels = sorted(sh.y0 for sh in fig.layout.shapes)
-    assert levels[1] == pytest.approx(pe.mean())
-    assert "统计窗口: 近3年" in fig.layout.title.text
+    assert levels[1] == pytest.approx(pe_win.mean())
+    assert "统计窗口" not in fig.layout.title.text
 
 
 def _extend_quotes_for_ps(repo):

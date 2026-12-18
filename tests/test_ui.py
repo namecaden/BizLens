@@ -139,9 +139,10 @@ def test_workspace_pe_bands_selector(ui_env):
     at.checkbox(key="ws_0_e0_bandq").check().run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("quantile")
-    at.selectbox(key="ws_0_e0_window").set_value("5y").run()
+    # 子图时间窗口: 默认跟随顶部 → 选 5y 写入 time_window (旧 window 统计窗口控件已移除)
+    at.selectbox(key="ws_0_e0_tw").set_value("5y").run()
     assert not at.exception
-    assert at.session_state["ws_slots"][0]["config"]["window"] == "5y"
+    assert at.session_state["ws_slots"][0]["config"]["time_window"] == "5y"
 
 
 def test_workspace_ps_bands_partial_roundup(ui_env):

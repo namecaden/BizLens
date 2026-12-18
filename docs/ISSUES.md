@@ -364,3 +364,18 @@ python -m venv .venv
 **回归测试**：新增 `test_has_client_connections_probe_covers_ipv6`（断言命令为 `netstat -ano`，且 IPv6 ESTABLISHED 能识别）。实测仅 IPv6 连接到 8501 时 `has_client_connections(8501) == True`；重启 UI 后健康检查 ok；`tests/test_win_launch.py` **25 passed**。
 
 **与 OPEN-7 的关系**：OPEN-7 修的是启动阶段宽限（5 分钟内不回收），这次是探测层漏掉 IPv6，二者叠加造成「运行中误杀」。Linux/macOS 路径读 `/proc/net/tcp` + `tcp6`，本来已覆盖 IPv6。
+
+---
+
+## 十一、2026-12-18 时间窗口交互重构（v1.13）
+
+**诉求（用户）**：各子图的「统计窗口」是无用的，点了之后时间不会改变。逻辑应为：子图没有设定时使用最外层的时间配置；最外层不需要下拉框，可直接调整时间跨度，默认 8 年，所有图开启就是默认 8 年；子图调整后按子图的配置。
+
+**实施**：
+- **顶部**（`page_workspace._top_bar`）：移除「范围」下拉框（近1年/近5年/近8年/全部/自定义），改为「起 / 止」两个日期输入直接调整时间跨度；默认今天往前 8 年 ~ 今天；清理旧会话残留的 `ws_range`；起始晚于结束时按结束日处理。
+- **子图时间窗口**（`_slot_time_control`，所有槽位通用：估值模块与自由叠图）：下拉选项「跟随顶部（默认）/ 近1年 / 近3年 / 近5年 / 近8年 / 全历史 / 自定义」；选「自定义」显示起止日期。配置写入 `config["time_window"]` + `time_start`/`time_end`，随模板与工作台布局保存；切回「跟随顶部」时清理这些字段。
+- **生效逻辑**（`_resolve_slot_range`）：未设置 → 用顶部范围；设置了相对窗口/全历史/自定义 → 用子图配置。图表渲染、描述统计均使用子图生效范围；plotly key 随范围变化以重置前端缩放。
+- **移除估值「统计窗口」**：删除 PE/PS/PB 模块的 `window` 下拉、`_VALUATION_LABELS` 与 `_valuation_bands` 的 window 裁剪；参考线统计改为基于本图实际显示的时间段。内置 PE/PS/PB 预设去掉 `window` 字段（启动幂等播种自动升级）。
+- **测试**：`test_range` 重写为顶部日期输入/子图窗口继承与覆盖/自定义/切回清理/`_resolve_slot_range` 语义；`test_charts` 参考线跟随显示范围（旧 `window` 字段不再生效）；`test_ui` 子图窗口下拉。全量 **244 passed**。
+
+**边界说明**：旧模板遗留的 `window`（统计窗口）/ `range` 字段被忽略（UI 传入显式范围优先）；报告导出页仍保留自己的范围下拉（本轮未改）。

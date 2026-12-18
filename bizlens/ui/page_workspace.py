@@ -7,20 +7,18 @@
 from __future__ import annotations
 
 import copy
+import datetime
 
 import pandas as pd
 import streamlit as st
 
 from bizlens.charts import build_figure
 from bizlens.core.statistics import describe
-from bizlens.series.access import apply_exclude, get_series, list_series
+from bizlens.series.access import apply_exclude, get_series, list_series, resolve_range
 from bizlens.ui.common import (
-    DEFAULT_RANGE_LABEL,
-    RANGE_OPTIONS,
     company_has_data,
     company_options,
     get_repo,
-    resolve_ui_range,
     setup_metrics,
     valuation_hint,
 )
@@ -37,6 +35,32 @@ _QUOTE_LABELS = {
 }
 _MAX_SLOTS = 4
 _CURRENT_COMPANY = "(当前公司)"
+DEFAULT_SPAN_YEARS = 8  # 顶部默认时间跨度 (所有图默认 8 年)
+# 子图时间窗口: 未设置(跟随顶部) / 相对滚动窗口 / 全历史 / 自定义起止
+_TIME_WINDOW_LABELS = {
+    "inherit": "跟随顶部", "1y": "近1年", "3y": "近3年", "5y": "近5年", "8y": "近8年",
+    "all": "全历史", "custom": "自定义",
+}
+
+
+def _default_span() -> tuple[datetime.date, datetime.date]:
+    """顶部默认时间范围: 今天往前 8 年 ~ 今天."""
+    end = pd.Timestamp.today().normalize()
+    return (end - pd.DateOffset(years=DEFAULT_SPAN_YEARS)).date(), end.date()
+
+
+def _resolve_slot_range(config: dict, start, end):
+    """子图生效时间范围: 子图配置优先; 未设置 → 使用顶部(全局)范围."""
+    mode = config.get("time_window") or "inherit"
+    if mode in ("inherit", "custom", "all", "1y", "3y", "5y", "8y"):
+        if mode == "inherit":
+            return start, end
+        if mode == "custom":
+            s = pd.Timestamp(config["time_start"]) if config.get("time_start") else start
+            e = pd.Timestamp(config["time_end"]) if config.get("time_end") else end
+            return s, e
+        return resolve_range(mode)
+    return start, end
 # FEAT-1 变换链选项: 口径类 (仅财务类序列) + 形态类 (任意序列)
 _CALIBER_TRANSFORMS = ["ttm", "single_q", "yoy", "qoq"]
 _SHAPE_TRANSFORMS = ["ma:4", "ma:8", "ewm:4", "normalize", "log", "diff", "cumsum", "winsorize"]
@@ -63,6 +87,69 @@ def _bump_epoch(i: int) -> None:
     _epochs()[i] += 1
 
 
+def _slot_time_control(i: int, slot: dict, start, end):
+    """子图时间窗口控件: 默认跟随顶部; 设置后本图按自身窗口取数 (参考线统计同窗口).
+
+    返回本图实际生效的 (start, end). 配置存入 config["time_window"]/
+    ["time_start"]/["time_end"], 随模板与工作台布局保存.
+    """
+    config = slot["config"]
+    cur = config.get("time_window") or "inherit"
+    if cur not in _TIME_WINDOW_LABELS:
+        cur = "inherit"
+    cols = st.columns([1, 2])
+    mode = cols[0].selectbox(
+        "时间窗口", list(_TIME_WINDOW_LABELS), index=list(_TIME_WINDOW_LABELS).index(cur),
+        format_func=lambda m: _TIME_WINDOW_LABELS[m], key=_k(i, "tw"),
+    )
+    if mode != cur:
+        cfg = dict(config)
+        if mode == "inherit":
+            for key in ("time_window", "time_start", "time_end"):
+                cfg.pop(key, None)
+        else:
+            cfg["time_window"] = mode
+            if mode == "custom":
+                ds, de = _default_span()
+                cfg.setdefault(
+                    "time_start",
+                    str(pd.Timestamp(start).date()) if start is not None else str(ds),
+                )
+                cfg.setdefault(
+                    "time_end",
+                    str(pd.Timestamp(end).date()) if end is not None else str(de),
+                )
+            else:
+                cfg.pop("time_start", None)
+                cfg.pop("time_end", None)
+        slot["config"] = cfg
+    if mode == "custom":
+        ds, de = _default_span()
+        cur_s = pd.Timestamp(
+            slot["config"].get("time_start")
+            or (pd.Timestamp(start).date() if start is not None else ds)
+        ).date()
+        cur_e = pd.Timestamp(
+            slot["config"].get("time_end")
+            or (pd.Timestamp(end).date() if end is not None else de)
+        ).date()
+        c1, c2 = st.columns(2)
+        s_in = c1.date_input("子图起", value=cur_s, key=_k(i, "tw_start"))
+        e_in = c2.date_input("子图止", value=cur_e, key=_k(i, "tw_end"))
+        if s_in > e_in:
+            s_in = e_in  # 起晚于止 → 回退到止日, 不抛异常
+        if (
+            str(s_in) != str(slot["config"].get("time_start"))
+            or str(e_in) != str(slot["config"].get("time_end"))
+        ):
+            slot["config"] = {**slot["config"], "time_start": str(s_in), "time_end": str(e_in)}
+    elif mode == "inherit":
+        cols[1].caption("未设置 → 使用顶部时间范围")
+    else:
+        cols[1].caption("本图独立时间窗口")
+    return _resolve_slot_range(slot["config"], start, end)
+
+
 def _load_preset_into_slot(repo, i: int, name: str) -> None:
     preset = repo.preset_get(name)
     if preset is None:
@@ -80,18 +167,20 @@ def _top_bar(repo) -> tuple[str, tuple]:
         st.stop()
     c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
     code = c1.selectbox("公司 (切换后四图联动)", list(opts), format_func=lambda c: opts[c], key="ws_code")
-    # 旧会话可能残留已下架的范围选项 (如 近3年), 清理避免 selectbox 报错
-    if st.session_state.get("ws_range") not in RANGE_OPTIONS:
-        st.session_state.pop("ws_range", None)
-    range_label = c2.selectbox(
-        "范围", list(RANGE_OPTIONS), index=list(RANGE_OPTIONS).index(DEFAULT_RANGE_LABEL), key="ws_range",
-    )
-    custom_start = custom_end = None
-    if range_label == "自定义":
-        # value=None: 未填 = 开放边界, 不默认今天
-        custom_start = c3.date_input("起", value=None, key="ws_start")
-        custom_end = c4.date_input("止", value=None, key="ws_end")
-    start, end = resolve_ui_range(range_label, custom_start, custom_end)
+    # 顶部时间范围: 起/止日期直接调整 (默认近8年); 旧会话残留的 range 下拉状态忽略
+    st.session_state.pop("ws_range", None)
+    d_start, d_end = _default_span()
+    for _key, _default in (("ws_start", d_start), ("ws_end", d_end)):
+        if not isinstance(st.session_state.get(_key), datetime.date):
+            st.session_state[_key] = _default
+    start_d = c2.date_input("起", key="ws_start")
+    end_d = c3.date_input("止", key="ws_end")
+    if start_d > end_d:
+        c4.caption("⚠️ 起始晚于结束, 已按结束日处理")
+        start_d = end_d
+    else:
+        c4.caption(f"默认近{DEFAULT_SPAN_YEARS}年")
+    start, end = pd.Timestamp(start_d), pd.Timestamp(end_d)
 
     with st.expander("💾 工作台保存 / 恢复 · 模板库管理"):
         _workspace_and_templates(repo)
@@ -323,9 +412,11 @@ def _stats_expander(repo, code: str, config: dict, start, end) -> None:
 
 
 def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
-    config = slot["config"]
     title = slot["preset"] or "自由叠图 (未命名)"
     st.markdown(f"##### 图 {i + 1} · {title}")
+    # 子图时间窗口: 未设置 → 跟随顶部; 设置了 → 本图生效范围 (start/end 改写为本图范围)
+    start, end = _slot_time_control(i, slot, start, end)
+    config = slot["config"]
 
     is_module = "module" in config
     editing = st.session_state.get(f"ws_edit_{i}", False)
@@ -349,26 +440,21 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
 
             render_group_editor(repo, code, i, slot)
 
-    # PE/PS/PB 估值模块: 参考线两组勾选框 (分位线/方差线, UI-4 v2) / 统计窗口 可选 (FR-16 配置化)
+    # PE/PS/PB 估值模块: 参考线两组勾选框 (分位线/方差线, UI-4 v2);
+    # 参考线统计基于本图实际显示的时间段 → 由上方「时间窗口」(子图/顶部) 决定
     if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation"):
         from bizlens.charts.modules import BAND_GROUPS, _BAND_GROUP_LABELS, normalize_bands
 
         cur_bands = normalize_bands(config.get("bands", "both"))
         # 旧模板部分勾选向上归整: 组内任一条开 → 整组视为开 (不丢已有可见线), 归整写回 config
         group_on = {g: any(cur_bands[k] for k in keys) for g, keys in BAND_GROUPS.items()}
-        c1, c2, c3 = st.columns([2, 2, 1])
+        c1, c2 = st.columns(2)
         q_on = c1.checkbox(_BAND_GROUP_LABELS["quantile"], value=group_on["quantile"], key=_k(i, "bandq"))
         s_on = c2.checkbox(_BAND_GROUP_LABELS["sigma"], value=group_on["sigma"], key=_k(i, "bandsigma"))
         on = {"quantile": q_on, "sigma": s_on}
         bands = {k: on[g] for g, keys in BAND_GROUPS.items() for k in keys}
-        win_opts = {"all": "全历史", "5y": "近5年", "3y": "近3年"}
-        cur_win = config.get("window", "all")
-        window = c3.selectbox(
-            "统计窗口", list(win_opts), index=list(win_opts).index(cur_win),
-            format_func=lambda w: win_opts[w], key=_k(i, "window"),
-        )
-        if bands != cur_bands or window != cur_win:
-            slot["config"] = {**config, "bands": bands, "window": window}
+        if bands != cur_bands:
+            slot["config"] = {**config, "bands": bands}
 
     _exclude_panel(i, slot)
 
