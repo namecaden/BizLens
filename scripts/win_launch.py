@@ -146,8 +146,10 @@ def has_client_connections(port: int) -> bool:
 
     if os.name == "nt":
         try:
+            # 不能加 -p tcp: 它只列 IPv4 连接, 浏览器走 localhost 时会连 [::1] (IPv6),
+            # 探测不到 → watchdog 误判页面全关, 长时间同步中途把服务回收 (同步"崩溃")
             out = subprocess.run(
-                ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=10
+                ["netstat", "-ano"], capture_output=True, text=True, timeout=10
             ).stdout
         except Exception:  # noqa: BLE001
             return True

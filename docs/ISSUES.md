@@ -351,3 +351,16 @@ python -m venv .venv
 **已知边界**：`st.pdf`/sortables 组件 iframe 内不受 CSS 影响（PDF 预览保持白底）；CSS 层跨 Streamlit 版本可能漂移，核心观感靠 config+template 两层稳定 API 兜底。
 
 **剩余**：随 OPEN-8 一并 Windows 手工走查（新增走查项 1/2：总览深链/同步全部、主题观感与字体回退）。
+
+---
+
+## 十、2026-12-18 Windows 实测：同步公司信息时 UI 退出（“崩溃”）
+
+**现象**：v1.12 更新后在页面点「同步全部 / 一键同步全部」，akshare 进度条正常输出，数十秒后页面断连、Streamlit 进程消失（health down）；`data/ui_launch.log` 没有任何 Traceback，最后一行停在第二个进度条 0%。
+
+**根因**：`scripts/win_launch.py` 的 watch 守护用 `netstat -ano -p tcp` 探测浏览器是否还连着；**Windows 上 `-p tcp` 只列 IPv4 连接**，而浏览器访问 `http://localhost:8501` 时 Chrome 优先连 `[::1]`（IPv6）。于是守护进程一直看到“0 个连接”：启动时 127.0.0.1 的健康探测把 `ever_connected` 置真，之后 60 秒（`ui_idle_grace`）没有可见连接 → `_stop_service(proc)` 把正在同步的 Streamlit 杀掉。同步越久越容易被误杀，表现为「一同步就崩溃」。
+
+**修复**：`has_client_connections()` 改为 `netstat -ano`（同时输出 IPv4/IPv6，解析器本来就支持 `[::1]:port` 形式）。
+**回归测试**：新增 `test_has_client_connections_probe_covers_ipv6`（断言命令为 `netstat -ano`，且 IPv6 ESTABLISHED 能识别）。实测仅 IPv6 连接到 8501 时 `has_client_connections(8501) == True`；重启 UI 后健康检查 ok；`tests/test_win_launch.py` **25 passed**。
+
+**与 OPEN-7 的关系**：OPEN-7 修的是启动阶段宽限（5 分钟内不回收），这次是探测层漏掉 IPv6，二者叠加造成「运行中误杀」。Linux/macOS 路径读 `/proc/net/tcp` + `tcp6`，本来已覆盖 IPv6。

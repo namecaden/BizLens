@@ -300,6 +300,27 @@ def test_parse_proc_net():
     assert win._parse_proc_net(listening_only, 8501) is False  # 仅 LISTENING
 
 
+def test_has_client_connections_probe_covers_ipv6(monkeypatch):
+    """watchdog 探测必须覆盖 IPv6: 浏览器走 localhost 会连 [::1],
+    netstat -p tcp 只能看到 IPv4 → 会误判无连接, 在长同步中途回收服务."""
+    import subprocess
+
+    monkeypatch.setattr(win.os, "name", "nt")
+    captured = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = list(args)
+
+        class R:
+            stdout = "  TCP    [::1]:8501    [::1]:52344    ESTABLISHED    4321\n"
+
+        return R()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert win.has_client_connections(8501) is True
+    assert captured["args"] == ["netstat", "-ano"]  # 不带 -p tcp (会漏 IPv6)
+
+
 def test_has_client_connections_probe_failure_conservative(monkeypatch):
     """探测失败 → 保守视为有连接 (不误杀正在看的页面)."""
     import subprocess
