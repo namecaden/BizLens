@@ -46,9 +46,9 @@ def test_overview_is_default_landing(ui_env):
     assert at.title[0].value == "🏠 总览"
     for key in ("nav_overview", "nav_workspace", "nav_guide", "nav_data", "nav_filings", "nav_report"):
         assert at.sidebar.button(key=key)
-    # KPI strip: 4 张全宽短标签 metric (不再有公司卡 metric)
-    assert len(at.metric) == 4
-    assert [m.label for m in at.metric] == ["关注公司", "低位信号", "高位信号", "同步失败(7天)"]
+    # v1.12.2: 不要卡片视图, 只留表格 (KPI 计数并入状态行)
+    assert len(at.metric) == 0
+    assert any("低位 0 / 高位 1" in m.value for m in at.caption)
 
 
 def test_overview_empty_watchlist(ui_env):
@@ -63,11 +63,11 @@ def test_overview_empty_watchlist(ui_env):
     assert at.title[0].value == "📦 数据管理"
 
 
-def test_overview_kpi_and_sorted_table(ui_env):
+def test_overview_sorted_table_and_status(ui_env):
     _seed(ui_env, codes=("600900", "600036"))
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
-    assert [m.value for m in at.metric] == ["2", "1", "1", "0"]
+    assert any("低位 1 / 高位 1" in m.value for m in at.caption)
     df = _table(at)
     # 默认 PE 分位升序: 递减序列 (600036, 低分位) 排第一
     assert len(df) == 2

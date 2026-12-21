@@ -342,6 +342,63 @@ def test_ui_page_switch_cleans_fr_state(ui_env):
     assert "fr_type" not in at.session_state  # 切页清理 fr_ 前缀
 
 
+def _cache_fake_pdf(repo, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(
+        "bizlens.ui.page_filings.download_pdf",
+        lambda url, dest, timeout=120: (dest.parent.mkdir(parents=True, exist_ok=True),
+                                        dest.write_bytes(b"%PDF-fake"), 9)[2],
+    )
+    at = _goto_filings(AppTest.from_file(APP, default_timeout=30).run())
+    at.button(key="fr_fetch").click().run()
+    assert not at.exception
+    return at
+
+
+def test_ui_filings_fullscreen_toggle(ui_env, monkeypatch):
+    """右上「⛶ 全屏」→ 隐藏侧边栏 CSS + 退出按钮; 退出还原列表视图."""
+    repo = _seed_filings(ui_env)
+    at = _cache_fake_pdf(repo, monkeypatch)
+    assert at.button(key="fr_full_btn")
+    at.button(key="fr_full_btn").click().run()
+    assert not at.exception
+    assert at.session_state["fr_full"] is True
+    assert at.button(key="fr_full_exit")
+    assert not [w for w in at.selectbox if w.key == "fr_pick"]  # 全屏不渲染筛选/清单
+    css = "\n".join(m.value for m in at.markdown if "<style>" in m.value)
+    assert 'section[data-testid="stSidebar"] { display: none; }' in css
+    at.button(key="fr_full_exit").click().run()
+    assert not at.exception
+    assert at.session_state["fr_full"] is False
+    assert at.button(key="fr_full_btn")
+    assert at.selectbox(key="fr_pick")
+
+
+def test_ui_filings_statements_quick_view(ui_env, monkeypatch):
+    """PDF 下方三表原始科目 tab 速览; 无数据时给同步引导."""
+    repo = _seed_filings(ui_env)
+    at = _cache_fake_pdf(repo, monkeypatch)
+    # 未同步三表 → 引导文案
+    assert any("库内无 2023-12-31 三表数据" in m.value for m in at.caption)
+    repo.upsert_financial_items("600900", [
+        {"period": "2023-12-31", "statement_type": "balance",
+         "item_name": "MONETARYFUNDS", "value": 1.2e9},
+        {"period": "2023-12-31", "statement_type": "income",
+         "item_name": "TOTAL_OPERATE_INCOME", "value": 7.8e10},
+        {"period": "2023-12-31", "statement_type": "cashflow",
+         "item_name": "NETCASH_OPERATE", "value": 6.0e10},
+    ])
+    at.run()
+    assert not at.exception
+    assert len(at.tabs) == 3
+    assert [t.label for t in at.tabs] == ["资产负债表", "利润表", "现金流量表"]
+    dfs = [d.value for d in at.dataframe if "科目" in d.value.columns]
+    assert len(dfs) == 3
+    assert dfs[0].iloc[0]["科目"] == "货币资金"
+    assert dfs[0].iloc[0]["金额(元)"] == 1.2e9
+
+
 # ---------------------------------------------------------------- OPEN-5 搜索/批量
 
 def _add_q1(repo):

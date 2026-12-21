@@ -92,6 +92,23 @@ class Repository:
     def upsert_segments(self, code: str, rows: list[Row]) -> tuple[int, int]:
         return self._upsert(BusinessSegment, _SEGMENT_KEYS, code, rows)
 
+    def financial_items_for_period(self, code: str, period: str) -> list[Row]:
+        """指定报告期三表原始科目 (财报原件页速览); 按表别/入库序返回."""
+        with self._session_factory() as s:
+            rows = s.execute(
+                select(
+                    FinancialItem.statement_type,
+                    FinancialItem.item_name,
+                    FinancialItem.value,
+                )
+                .where(FinancialItem.code == code, FinancialItem.period == period)
+                .order_by(FinancialItem.statement_type, FinancialItem.id)
+            ).all()
+            return [
+                {"statement_type": r[0], "item_name": r[1], "value": r[2]}
+                for r in rows
+            ]
+
     # ------------------------------------------------------------------
     # 财报原件公告 (财报原件模块)
     # ------------------------------------------------------------------

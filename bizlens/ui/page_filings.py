@@ -3,6 +3,8 @@
 清单由 bizlens sync / 数据管理页一键同步抓取 (元数据随 .db 迁移);
 PDF 原件按需下载缓存到 data/reports/{code}/, 之后离线可看.
 OPEN-5: 支持标题/报告期搜索 + 批量获取原件 (进度条/跳过已缓存/失败明细可重试).
+v1.12.2: PDF 默认高度 1000; 右上「⛶ 全屏」隐藏侧边栏/顶栏放大预览;
+PDF 下方附该报告期财务三表原始科目速览 (tab 页, 与原件同源数据).
 """
 
 from __future__ import annotations
@@ -12,7 +14,17 @@ import streamlit as st
 
 from bizlens.config import load_settings
 from bizlens.filings import REPORT_TYPE_LABELS, cache_path, download_pdf
+from bizlens.series.grouping import STATEMENTS, STATEMENT_LABELS, item_label
 from bizlens.ui.common import company_options, get_repo
+
+# 全屏模式: 隐藏侧边栏/顶栏, 主区铺满 (渐进增强, 选择器失效时大 PDF 仍可用)
+_FULL_CSS = """
+<style>
+section[data-testid="stSidebar"] { display: none; }
+header[data-testid="stHeader"] { display: none; }
+[data-testid="stMainBlockContainer"] { max-width: 100%; padding: 0.5rem 1rem; }
+</style>
+"""
 
 
 def _cached_bytes(filing: dict) -> bytes | None:
@@ -60,6 +72,68 @@ def _pick_label(shown: list[dict], i: int) -> str:
     return f"{f['period']} {REPORT_TYPE_LABELS.get(f['report_type'], '')} · {f['title']}"
 
 
+def _apply_filters(filings: list[dict]) -> list[dict]:
+    """按 session 中的类型/年份/搜索过滤 (全屏模式复用, 不重渲染筛选 widget)."""
+    sel_type = st.session_state.get("fr_type", "all")
+    sel_year = st.session_state.get("fr_year", "全部年份")
+    search = (st.session_state.get("fr_search") or "").strip().lower()
+    return [
+        f for f in filings
+        if (sel_type == "all" or f["report_type"] == sel_type)
+        and (sel_year == "全部年份" or f["period"].startswith(sel_year))
+        and (not search or search in f["title"].lower() or search in f["period"])
+    ]
+
+
+def _statements_quick_view(repo, code: str, period: str) -> None:
+    """PDF 原件下方: 该报告期财务三表原始科目速览 (tab 页, 与原件同源数据)."""
+    rows = repo.financial_items_for_period(code, period)
+    st.markdown(f"**财务三表原始数据速览 · {period}**")
+    if not rows:
+        st.caption(f"库内无 {period} 三表数据 → 运行 `bizlens sync` 后此处可直接对照原件")
+        return
+    tabs = st.tabs([STATEMENT_LABELS[s] for s in STATEMENTS])
+    for tab, stmt in zip(tabs, STATEMENTS):
+        items = [r for r in rows if r["statement_type"] == stmt]
+        with tab:
+            if not items:
+                st.caption("该表无数据")
+            else:
+                df = pd.DataFrame([
+                    {"科目": item_label(r["item_name"]),
+                     "原始代码": r["item_name"],
+                     "金额(元)": r["value"]}
+                    for r in items
+                ])
+                st.dataframe(df, hide_index=True, width="stretch", height=420)
+    st.caption("数据来源: akshare 同步的官方报表科目 (与财报原件同源); 金额单位元。")
+
+
+def _render_fullscreen(repo, opts: dict) -> None:
+    """全屏预览: 仅退出按钮 + 大 PDF; 筛选/选择沿用 session 值."""
+    code = st.session_state.get("fr_code") or next(iter(opts))
+    shown = _apply_filters(repo.filings_list(code))
+    top_l, top_r = st.columns([5, 1])
+    with top_r:
+        if st.button("✕ 退出全屏", key="fr_full_exit", width="stretch"):
+            st.session_state["fr_full"] = False
+            st.rerun()
+    if not shown:
+        with top_l:
+            st.caption("当前筛选下无公告 → 退出全屏调整筛选")
+        return
+    pick = min(max(st.session_state.get("fr_pick", 0), 0), len(shown) - 1)
+    filing = shown[pick]
+    with top_l:
+        st.caption(f"{filing['title']} · 披露日 {filing['announce_date']} · 全屏预览")
+    data = _cached_bytes(filing)
+    if data is None:
+        st.info("未缓存 → 退出全屏点「获取原件」下载后即可全屏预览")
+        return
+    st.markdown(_FULL_CSS, unsafe_allow_html=True)
+    st.pdf(data, height=1500, key="fr_pdf_full")
+
+
 def render() -> None:
     st.title("📑 财报原件")
     repo = get_repo()
@@ -67,6 +141,10 @@ def render() -> None:
     if not opts:
         st.info("关注清单为空 → 先到「数据管理」添加公司并同步")
         st.stop()
+
+    if st.session_state.get("fr_full"):
+        _render_fullscreen(repo, opts)
+        return
 
     c1, c2, c3, c4 = st.columns([2, 1, 1, 2])
     code = c1.selectbox("公司", list(opts), format_func=lambda c: opts[c], key="fr_code")
@@ -95,12 +173,7 @@ def render() -> None:
     sel_year = c3.selectbox("年份", year_opts, key="fr_year")
     search = c4.text_input("搜索 (标题/报告期)", key="fr_search", placeholder="如 2023 / 年度报告").strip().lower()
 
-    shown = [
-        f for f in filings
-        if (sel_type == "all" or f["report_type"] == sel_type)
-        and (sel_year == "全部年份" or f["period"].startswith(sel_year))
-        and (not search or search in f["title"].lower() or search in f["period"])
-    ]
+    shown = _apply_filters(filings)
     if not shown:
         st.caption("当前筛选下无公告")
         st.stop()
@@ -132,7 +205,7 @@ def render() -> None:
     filing = shown[pick_label]
     data = _cached_bytes(filing)
 
-    c1, c2, c3 = st.columns([1, 1, 2])
+    c1, c2, c3, c4 = st.columns([1, 1, 1.6, 0.9])
     if data is None:
         if c1.button("📥 获取原件 (下载并缓存)", key="fr_fetch", width="stretch"):
             try:
@@ -153,12 +226,17 @@ def render() -> None:
             path.unlink(missing_ok=True)
             repo.filing_mark_downloaded(filing["code"], filing["announcement_id"], None, None)
             st.rerun()
+        if c4.button("⛶ 全屏", key="fr_full_btn", width="stretch", help="隐藏侧边栏/顶栏, 放大预览"):
+            st.session_state["fr_full"] = True
+            st.rerun()
     c3.link_button("🔗 巨潮原文页", filing["detail_url"], width="stretch")
 
     if data is not None:
         st.caption(f"{filing['title']} · 披露日 {filing['announce_date']} · 本地缓存离线可看")
         # st.pdf (streamlit-pdf, 要求 streamlit>=1.51): 组件内 PDF.js 渲染.
         # 旧 data: iframe 方案在 Chrome sandboxed iframe 中被禁, 已移除 (OPEN-4).
-        st.pdf(data, height=800)
+        # v1.12.2: 默认高度 800→1000; 右上「⛶ 全屏」进全屏模式 (height=1500).
+        st.pdf(data, height=1000, key="fr_pdf")
+        _statements_quick_view(repo, code, filing["period"])
     else:
         st.caption("未缓存: 点「获取原件」下载后即可内嵌预览; 或直接打开巨潮原文页在线查看")

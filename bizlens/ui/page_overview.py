@@ -111,10 +111,6 @@ def render() -> None:
         for c in codes
     }
     latest = max((d for d in asof.values() if d), default=None)
-    st.caption(
-        f"关注清单 {len(codes)} 家 · 行情数据至 {latest or '—'} · "
-        "点表内「去分析 →」直达工作台"
-    )
 
     if sync_all:
         from bizlens.ui.page_data import _run_sync
@@ -124,7 +120,7 @@ def render() -> None:
     names = {c: (repo.stock_get(c).name if repo.stock_get(c) else "") for c in codes}
     snaps = {c: _valuation_snapshot(repo, c) for c in codes}
 
-    # KPI strip: 全宽四列短标签, 一眼全局 (低/高位阈值与信号列一致)
+    # 低/高位计数并入状态行 (v1.12.2: 不要卡片视图, 只留表格)
     pe_pcts = [s["pe"][1] for s in snaps.values()]
     n_low = sum(p is not None and p < _LOW_PCT for p in pe_pcts)
     n_high = sum(p is not None and p > _HIGH_PCT for p in pe_pcts)
@@ -133,11 +129,13 @@ def render() -> None:
         log.status == "failed" and log.created_at >= cutoff
         for log in repo.fetch_log_recent(200)
     )
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("关注公司", len(codes))
-    k2.metric("低位信号", n_low, help=f"PE 全历史分位 < {_LOW_PCT:.0f}%")
-    k3.metric("高位信号", n_high, help=f"PE 全历史分位 > {_HIGH_PCT:.0f}%")
-    k4.metric("同步失败(7天)", n_fail, help="近 7 天 fetch_log 中 failed 条数")
+    status = (
+        f"关注清单 {len(codes)} 家 · 行情数据至 {latest or '—'} · "
+        f"低位 {n_low} / 高位 {n_high}"
+    )
+    if n_fail:
+        status += f" · ⚠️ 近7天同步失败 {n_fail} (见下方日志)"
+    st.caption(status + " · 点表内「去分析 →」直达工作台")
 
     query = st.text_input(
         "搜索公司/代码", key="ov_search", placeholder="输入代码或名称过滤主表",
