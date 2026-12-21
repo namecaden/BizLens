@@ -92,6 +92,71 @@ def test_semantic_band_colors_preserved(stocked_repo):
     assert {"green", "orange", "red", "gray"} <= line_colors
 
 
+def test_colorway_is_multi_hue():
+    """v1.12.3: 色板必须真多色相 (旧 6 色全中性灰, 叠图无分辨力); ≥9 色覆盖主营构成 8+其他."""
+    from bizlens.charts.theme import COLORWAY
+
+    assert len(COLORWAY) >= 9
+    assert len(set(COLORWAY)) == len(COLORWAY)  # 无重复
+    assert COLORWAY[0] == "#1a1919"  # 炭黑主序列不变 (Ramp token)
+
+    def chroma(hex_color: str) -> int:
+        r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+        return max(r, g, b) - min(r, g, b)
+
+    # 至少 6 个明确彩色 (RGB 色度 ≥40), 杜绝"全灰黑"色板回潮
+    assert sum(chroma(c) >= 40 for c in COLORWAY) >= 6
+
+
+def test_bar_traces_have_white_separators(stocked_repo):
+    """v1.12.3: 柱状 trace 白色发丝描边 (堆叠柱段间/分组柱间可分辨)."""
+    from bizlens.charts import build_figure, seed_builtin_presets
+
+    seed_builtin_presets(stocked_repo)
+    for name in ("主营构成", "价格vs营收"):
+        preset = stocked_repo.preset_get(name)
+        fig = build_figure(stocked_repo, "600900", preset["config"])
+        bars = [t for t in fig.data if t.type == "bar"]
+        assert bars, f"{name} 应含柱状 trace"
+        for t in bars:
+            assert t.marker.line.color == "#ffffff"
+            assert t.marker.line.width > 0
+
+
+def test_stacked_bar_hover_closest(stocked_repo):
+    """v1.12.3: 堆叠柱 hover 降噪 — unified 会罗列全部段标签盖住图表, closest 只显悬停段."""
+    from bizlens.charts import build_figure, seed_builtin_presets
+
+    seed_builtin_presets(stocked_repo)
+    fig = build_figure(stocked_repo, "600900", stocked_repo.preset_get("主营构成")["config"])
+    assert fig.layout.hovermode == "closest"
+
+    fig2 = build_figure(stocked_repo, "600900", {
+        "module": "structure_bar", "statement": "balance",
+        "groups": [{"name": "有息负债", "items": ["SHORT_LOAN", "LONG_LOAN"]}],
+    })
+    assert fig2.layout.hovermode == "closest"
+    # hover 仍显示成员科目 (customdata 保留)
+    assert "SHORT_LOAN" in fig2.data[0].customdata[0]
+
+
+def test_hover_guard_by_trace_count(stocked_repo):
+    """v1.12.3: 少序列折线叠图保留 unified 对照; 柱序列 >4 的自由叠图退化 closest."""
+    from bizlens.charts import build_figure, seed_builtin_presets
+
+    seed_builtin_presets(stocked_repo)
+    fig = build_figure(stocked_repo, "600900", stocked_repo.preset_get("营收现金流趋势")["config"])
+    assert fig.layout.hovermode == "x unified"
+
+    bars = [
+        {"category": "financial", "name": f"balance.{item}", "freq": "Q", "style": "bar"}
+        for item in ("MONETARYFUNDS", "INVENTORY", "SHORT_LOAN", "LONG_LOAN", "ACCOUNTS_PAYABLE")
+    ]
+    fig2 = build_figure(stocked_repo, "600900", {"series": bars})
+    assert len(fig2.data) == 5
+    assert fig2.layout.hovermode == "closest"
+
+
 def test_css_injection_smoke(ui_env):
     """CSS 注入层不破坏 AppTest; 关键选择器存在 (柠檬绿配给/导航指示条/metric 卡)."""
     from streamlit.testing.v1 import AppTest

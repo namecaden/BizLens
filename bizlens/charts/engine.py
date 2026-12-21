@@ -21,7 +21,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from bizlens.charts.theme import TEMPLATE_NAME
+from bizlens.charts.theme import CANVAS, TEMPLATE_NAME
 from bizlens.series.access import apply_exclude, get_series, resolve_range
 from bizlens.storage.repository import Repository
 
@@ -47,7 +47,11 @@ def _trace(spec: dict, s: pd.Series) -> go.BaseTraceType:
     # 用 trace.zorder 让折线/面积永远画在柱之上 (bar=0 < area=1 < line=2).
     zorder = _STYLE_ORDER.get(style, 2)
     if style == "bar":
-        return go.Bar(x=s.index, y=s.values, name=label, zorder=zorder)
+        # v1.12.3: 柱段白色发丝描边, 避免同色系块糊在一起
+        return go.Bar(
+            x=s.index, y=s.values, name=label, zorder=zorder,
+            marker=dict(line=dict(color=CANVAS, width=0.5)),
+        )
     if style == "area":
         return go.Scatter(x=s.index, y=s.values, name=label, fill="tozeroy", mode="lines", zorder=zorder)
     return go.Scatter(x=s.index, y=s.values, name=label, mode="lines", zorder=zorder)
@@ -113,10 +117,12 @@ def build_figure(
         fig.add_trace(trace, row=1, col=1, secondary_y=is_right)
         (right_labels if is_right else left_labels).append(label)
 
+    # v1.12.3: 柱序列过多时 unified 悬浮框膨胀盖住图表 → 退化为 closest
+    bar_count = sum(1 for t in fig.data if t.type == "bar")
     fig.update_layout(
         title=config.get("title") or f"{code} 组合分析",
         template=TEMPLATE_NAME,
-        hovermode="x unified",
+        hovermode="closest" if bar_count > 4 else "x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
         height=420,
         margin=dict(l=50, r=50, t=60, b=40),

@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from sqlalchemy import select
 
-from bizlens.charts.theme import TEMPLATE_NAME
+from bizlens.charts.theme import CANVAS, TEMPLATE_NAME
 from bizlens.series.access import _quotes_series, apply_exclude, financial_series, get_series
 from bizlens.storage.models import BusinessSegment
 from bizlens.storage.repository import Repository
@@ -331,11 +331,17 @@ def segments_composition(
 
     fig = go.Figure()
     for seg in pivot.columns:
-        fig.add_trace(go.Bar(x=pivot.index, y=pivot[seg].values * 100.0, name=seg))
+        fig.add_trace(go.Bar(
+            x=pivot.index, y=pivot[seg].values * 100.0, name=seg,
+            marker=dict(line=dict(color=CANVAS, width=0.5)),  # v1.12.3 段间白色发丝
+            hovertemplate="%{x|%Y-%m-%d}<br>%{fullData.name}: %{y:.1f}%<extra></extra>",
+        ))
     fig.update_layout(
         title=config.get("title") or f"{code} 主营构成 ({classify})",
         barmode="stack", template=TEMPLATE_NAME, height=420,
-        yaxis_title="营收占比 %", hovermode="x unified",
+        yaxis_title="营收占比 %",
+        # v1.12.3: 堆叠柱最多 9 段, unified 悬浮框堆满全部标签盖住图表 → closest 只显悬停段
+        hovermode="closest",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
     return fig
@@ -372,7 +378,10 @@ def multi_compare(
         fig.add_trace(go.Scatter(x=norm.index, y=norm.values, name=label, mode="lines"))
     fig.update_layout(
         title=config.get("title") or f"{spec['name']} 多公司对比",
-        template=TEMPLATE_NAME, hovermode="x unified", height=420,
+        template=TEMPLATE_NAME,
+        # v1.12.3: 公司数多时 unified 悬浮框随序列数膨胀 → 退化为 closest
+        hovermode="closest" if len(fig.data) > 6 else "x unified",
+        height=420,
         yaxis_title="归一化 (起点=100)",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
@@ -436,13 +445,16 @@ def structure_bar(
         members = "、".join(g["items"])
         fig.add_trace(go.Bar(
             x=df.index, y=df[name].values, name=name,
+            marker=dict(line=dict(color=CANVAS, width=0.5)),  # v1.12.3 段间白色发丝
             customdata=[members] * len(df),
             hovertemplate="%{x|%Y-%m-%d}<br>%{fullData.name}: %{y:,.0f}<br>含: %{customdata}<extra></extra>",
         ))
     fig.update_layout(
         title=config.get("title") or f"{code} {STATEMENT_LABELS.get(statement, statement)}结构 · {source_label}",
         barmode="stack", template=TEMPLATE_NAME, height=420,
-        yaxis_title="金额 (元)", hovermode="x unified",
+        yaxis_title="金额 (元)",
+        # v1.12.3: 分组数不定, unified 悬浮框随组数膨胀盖住图表 → closest 只显悬停段
+        hovermode="closest",
         legend=dict(orientation="h", yanchor="bottom", y=1.02),
     )
     return fig
