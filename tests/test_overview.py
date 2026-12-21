@@ -1,4 +1,4 @@
-"""总览页测试 (v1.12): 默认落地 / 指标卡与分位徽章 / 深链跳转 / 空态 / 同步 / 切页清理."""
+"""总览页测试 (v1.12.1 信号主表): 落地 / KPI / 主表排序与搜索 / 深链 / 空态 / 同步 / 切页清理."""
 
 from __future__ import annotations
 
@@ -35,9 +35,8 @@ def _seed(ui_env, codes=("600900",)):
     return repo
 
 
-def _badges(at):
-    # 排除 CSS 注入块 (含 .bl-badge 选择器文本), 只取徽章 HTML
-    return [m.value for m in at.markdown if '<span class="bl-badge' in m.value]
+def _table(at):
+    return at.dataframe[0].value
 
 
 def test_overview_is_default_landing(ui_env):
@@ -45,9 +44,11 @@ def test_overview_is_default_landing(ui_env):
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
     assert at.title[0].value == "🏠 总览"
-    # 分组导航按钮齐全
     for key in ("nav_overview", "nav_workspace", "nav_guide", "nav_data", "nav_filings", "nav_report"):
         assert at.sidebar.button(key=key)
+    # KPI strip: 4 张全宽短标签 metric (不再有公司卡 metric)
+    assert len(at.metric) == 4
+    assert [m.label for m in at.metric] == ["关注公司", "低位信号", "高位信号", "同步失败(7天)"]
 
 
 def test_overview_empty_watchlist(ui_env):
@@ -62,28 +63,54 @@ def test_overview_empty_watchlist(ui_env):
     assert at.title[0].value == "📦 数据管理"
 
 
-def test_overview_cards_and_badges(ui_env):
+def test_overview_kpi_and_sorted_table(ui_env):
     _seed(ui_env, codes=("600900", "600036"))
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
-    # 每公司 3 个 metric (PE/PB/股息率)
-    assert len(at.metric) == 6
-    badges = _badges(at)
-    assert len(badges) == 2
-    assert any("高位" in b for b in badges)  # 递增序列当前=最高 → 高分位
-    assert any("低位" in b for b in badges)  # 递减序列当前=最低 → 低分位
-    assert any("bl-badge-low" in b for b in badges)
-    assert any("bl-badge-high" in b for b in badges)
+    assert [m.value for m in at.metric] == ["2", "1", "1", "0"]
+    df = _table(at)
+    # 默认 PE 分位升序: 递减序列 (600036, 低分位) 排第一
+    assert len(df) == 2
+    assert df.iloc[0]["公司"].startswith("600036")
+    assert df.iloc[0]["信号"] == "低位"
+    assert df.iloc[1]["信号"] == "高位"
+    # 行内深链 URL 列
+    assert df.iloc[0]["操作"] == "?goto=600036"
+    assert set(df.columns) >= {"公司", "PE(TTM)", "PE分位", "信号", "PB", "PB分位", "股息率TTM", "操作"}
 
 
-def test_overview_deep_link_to_workspace(ui_env):
+def test_overview_search_filters_table(ui_env):
     _seed(ui_env, codes=("600900", "600036"))
     at = AppTest.from_file(APP, default_timeout=30).run()
-    at.button(key="ov_goto_600036").click().run()
+    at.text_input(key="ov_search").set_value("600900").run()
+    assert not at.exception
+    df = _table(at)
+    assert len(df) == 1
+    assert df.iloc[0]["公司"].startswith("600900")
+    # 名称子串同样可搜
+    at.text_input(key="ov_search").set_value("公司600036").run()
+    assert len(_table(at)) == 1
+    # 无匹配兜底
+    at.text_input(key="ov_search").set_value("不存在").run()
+    assert not at.exception
+    assert any("无匹配公司" in m.value for m in at.info)
+
+
+def test_overview_deep_link_query_param(ui_env):
+    _seed(ui_env, codes=("600900", "600036"))
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.query_params["goto"] = "600036"
+    at.run()
     assert not at.exception
     assert at.title[0].value == "📈 分析工作台"
-    assert at.session_state["_page"] == "📈 分析工作台"
-    assert at.selectbox(key="ws_code").value == "600036"  # 深链预选公司
+    assert at.selectbox(key="ws_code").value == "600036"
+    assert at.query_params.get("goto") is None  # 参数已消费清除
+    # 非法代码不跳页
+    at2 = AppTest.from_file(APP, default_timeout=30).run()
+    at2.query_params["goto"] = "999999"
+    at2.run()
+    assert not at2.exception
+    assert at2.title[0].value == "🏠 总览"
 
 
 def test_overview_sync_all_uses_pipeline(ui_env, monkeypatch):

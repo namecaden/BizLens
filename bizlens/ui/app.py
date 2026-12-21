@@ -10,7 +10,7 @@ import streamlit as st
 
 st.set_page_config(page_title="BizLens", page_icon="🔍", layout="wide")
 
-from bizlens.ui.common import db_ready, sidebar_status  # noqa: E402
+from bizlens.ui.common import db_ready, get_repo, sidebar_status  # noqa: E402
 from bizlens.ui.navigation import DEFAULT_PAGE, NAV_GROUPS, NAV_KEYS  # noqa: E402
 from bizlens.ui.theme import inject_css  # noqa: E402
 
@@ -81,6 +81,16 @@ with st.sidebar:
 if not db_ready():
     st.info("数据库尚未初始化。点击左侧「去初始化」，或命令行运行 `bizlens init`。")
     st.stop()
+
+# 行内深链 (?goto=code, 总览信号主表「去分析 →」): 校验后预选公司跳工作台.
+# 先清参数再 rerun, 避免刷新/回退重复触发; ws_code 属保留 key, 切页清理不丢.
+_goto = st.query_params.get("goto")
+if _goto:
+    del st.query_params["goto"]
+    if _goto in get_repo().watchlist_list():
+        st.session_state["ws_code"] = _goto
+        _switch_to("📈 分析工作台")
+        st.rerun()
 
 if page == "🏠 总览":
     from bizlens.ui.page_overview import render

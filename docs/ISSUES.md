@@ -392,3 +392,26 @@ python -m venv .venv
 **验证**：实测新启动的 `netstat` 仍有执行，但 `MainWindowHandle=0`、无 conhost 子进程；UI 健康检查 ok；`tests/test_win_launch.py` 25 passed。
 
 **说明**：常驻的 pythonw 进程是启动器的守护进程（页面关闭 60 秒后自动退出），属设计行为；闪窗来自它每 2 秒拉起的 netstat，现已隐藏。
+
+---
+
+## 十、2026-12-21 体验优化 OPT-3：总览重构信号主表（v1.12.1）
+
+**诉求（用户）**：总览公司卡 metric 标签/分位徽章在窄列被截断出省略号（`股息率TTM(%…`、`PE 全历史分…`）；
+且卡片网格不扩展——公司增多后卡片墙杂乱。讨论定稿：**总览 = 信号主表**（KPI strip + 可排序/搜索主表 + 行内深链），卡片全移除。
+
+**根因**：`st.metric` label 内置单行 nowrap+ellipsis；卡占页宽 1/3 再切 3 列 → 每 metric ~90px，中文长标签必截断；
+徽章长文案同病；卡内 PB 分位 caption 与信号表重复。病根是信息密度而非 CSS。
+
+**实施**：
+- `page_overview.py` 重写：KPI strip 四张全宽短标签 metric（关注公司/低位信号/高位信号/同步失败(7天)，help tooltip 承载口径）；
+  搜索框 `ov_search`（代码/名称子串）；主表列 公司/PE(TTM)/PE分位/信号(文字)/PB/PB分位/股息率TTM/行情至/操作，
+  默认 PE 分位升序、`column_config` 数值格式化、表头可重排；「操作」= `LinkColumn` href `?goto={code}`；
+  搜索无结果兜底 info；空态/同步全部/同步日志保留
+- `app.py`：db_ready 后消费 `st.query_params["goto"]`（校验关注清单）→ 预选 `ws_code` + `_switch_to` 工作台 + rerun；先清参数防重复触发
+- `theme.py`：删除 `.bl-badge*` 无用 CSS
+- 测试：`test_overview.py` 重写 7 例（落地+KPI 标签/空态/KPI 值+排序+链接列/搜索过滤+无匹配/ query-param 深链+非法代码/同步管线/切页清理）
+
+**验证**：全量 245 passed（244 基线不回退）；真实库副本冒烟（KPI/主表排序/搜索/深链消费清参数）。
+
+**剩余**：随 OPEN-8 Windows 手工走查（走查项 1 已更新为主表形态）。

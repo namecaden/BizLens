@@ -2,7 +2,7 @@
 
 核心观感靠 .streamlit/config.toml (层①) 与 plotly template (层②);
 本层只补官方 API 够不到的部分: 柠檬绿配给 (主 CTA/导航指示条)、
-metric 卡石色底、分位徽章、品牌区 eyebrow. 选择器最小化, 跨版本失效时页面仍可用.
+metric 卡石色底、品牌区 eyebrow. 选择器最小化, 跨版本失效时页面仍可用.
 """
 
 from __future__ import annotations
@@ -62,14 +62,6 @@ section[data-testid="stMain"] button[data-testid="stBaseButton-primary"]:hover {
 
 /* 图表卡/带边框容器: 发丝线 + 8px */
 [data-testid="stVerticalBlockBorderWrapper"] { border-color: #d2cecb; border-radius: 8px; }
-
-/* 估值分位徽章: 低=炭黑实心 (便宜信号), 高=石色描边, 中=浅石 (色彩配给, 不用红绿) */
-.bl-badge { display: inline-block; font-size: 12px; line-height: 16px;
-           padding: 3px 10px; border-radius: 12px; margin: 4px 0; }
-.bl-badge-low { background: #1a1919; color: #ffffff; }
-.bl-badge-high { background: #ffffff; color: #0c0a08; border: 1px solid #d2cecb; }
-.bl-badge-mid { background: #f4f2f0; color: #6d6c6b; border: 1px solid #dfdddb; }
-.bl-badge-na { background: #f4f2f0; color: #6d6c6b; }
 </style>
 """
 
