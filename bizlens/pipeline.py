@@ -49,3 +49,54 @@ def fetch_and_store(
     except Exception as exc:
         repo.fetch_log_record(code, data_type, source.name, "failed", 0, 0, str(exc))
         raise
+
+
+# ----------------------------------------------------------------------
+# 全 A 市场市盈率 (v1.15.0, 总览页市场温度计)
+# ----------------------------------------------------------------------
+MARKET_PE_START = "2023-06-01"  # 巨潮行业市盈率历史起点 (实测 2023-05 无数据, 2023-06 有)
+
+
+def month_end_trade_dates(calendar: list[str], start: str, end: str) -> list[str]:
+    """[start, end] 内每月最后一个交易日 (首次回填月采样, 控制请求数)."""
+    by_month: dict[str, str] = {}
+    for d in calendar:
+        if start <= d <= end:
+            by_month[d[:7]] = d
+    return [by_month[m] for m in sorted(by_month)]
+
+
+def sync_market_pe(repo: Repository, source: DataSource, progress=None) -> tuple[int, int]:
+    """全 A 市场 PE 同步: 首次月采样回填 (2023-06 起) + 当月逐日; 此后每日增量.
+
+    progress: 可选回调 (message: str), UI 用于展示进度.
+    非交易日自动跳过 (source.market_pe 返回 None); 失败记日志后抛出.
+    """
+    today = pd.Timestamp.today().strftime("%Y-%m-%d")
+    try:
+        calendar = [d for d in source.trade_dates() if MARKET_PE_START <= d <= today]
+        last = repo.market_pe_last_date()
+        if last is None:
+            dates = set(month_end_trade_dates(calendar, MARKET_PE_START, today))
+            dates |= {d for d in calendar if d >= today[:8] + "01"}  # 当月逐日, 保证最新值
+            dates = sorted(dates)
+        else:
+            dates = [d for d in calendar if last < d <= today]
+        rows: list[dict] = []
+        for i, d in enumerate(dates):
+            if progress is not None:
+                progress(f"市场PE {i + 1}/{len(dates)}: {d}")
+            row = source.market_pe(d)
+            if row is not None:
+                rows.append(row)
+        added, updated = repo.market_pe_upsert(rows)
+        repo.fetch_log_record(
+            "MARKET", "market_pe", source.name, "success", added, updated,
+            f"market_pe queried {len(dates)} dates, stored {len(rows)} rows",
+        )
+        return added, updated
+    except Exception as exc:
+        repo.fetch_log_record(
+            "MARKET", "market_pe", getattr(source, "name", "akshare"), "failed", 0, 0, str(exc),
+        )
+        raise

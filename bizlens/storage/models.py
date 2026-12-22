@@ -175,6 +175,25 @@ class ReportFiling(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class MarketPe(Base):
+    """全 A 市场市盈率 (v1.15.0, 巨潮行业市盈率聚合): 每交易日一行, 无代码维度.
+
+    加权静态 PE = Σ总市值 ÷ Σ净利润 (巨潮口径已剔除亏损/暂停上市公司);
+    双口径同行存储: pe_all 含银行, pe_ex_bank 剔除货币金融服务 (J66, 全部上市银行).
+    历史月采样回填 (2023-06 起) + 每日增量, 随 .db 迁移.
+    """
+
+    __tablename__ = "market_pe"
+
+    date: Mapped[str] = mapped_column(String(10), primary_key=True)
+    pe_all: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pe_ex_bank: Mapped[float | None] = mapped_column(Float, nullable=True)
+    n_all: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 纳入计算公司数 (全)
+    n_ex_bank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="akshare")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class FetchLog(Base):
     """同步/导入记录."""
 

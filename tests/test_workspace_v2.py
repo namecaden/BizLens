@@ -16,7 +16,7 @@ APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
 # ---------------------------------------------------------------- 图表模块
 
 def test_valuation_tabs_preset_replaces_trio(stocked_repo):
-    """v1.14.1: 内置预设「估值走势」= 选项卡模块 (默认方差线); 旧「估值三线走势」自动清理."""
+    """v1.14.1: 内置预设「估值走势」= 选项卡模块 (默认标准差线); 旧「估值三线走势」自动清理."""
     stocked_repo.preset_save("估值三线走势", {"module": "valuation_trio", "bands": "sigma"}, builtin=True)
     seed_builtin_presets(stocked_repo)
     preset = stocked_repo.preset_get("估值走势")
@@ -111,7 +111,7 @@ def test_ui_valuation_tabs(ui_env):
 
 
 def test_ui_valuation_tabs_bands_default_sigma(ui_env):
-    """估值走势勾选框: 默认方差线开/分位线关; 勾分位 → 两组全开写回配置 (三 tab 共用)."""
+    """估值走势勾选框: 默认标准差线开/分位线关; 勾分位 → 两组全开写回配置 (三 tab 共用)."""
     _seed(ui_env)
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["ws_slots"] = [

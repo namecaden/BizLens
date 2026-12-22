@@ -1,7 +1,7 @@
 """页面 2: 纵向工作台 (FR-14/15/16, v1.14.0 重构 / v1.14.1 动态槽位+估值选项卡).
 
 从上到下纵向排列 (不再 2×2 四宫格); 全局公司/时间范围/数据屏蔽统一控制所有图;
-打开默认三图: 估值走势 (PE/PS/PB 选项卡切换, 默认方差线) / 市值与营收 / 现金流与负债;
+打开默认三图: 估值走势 (PE/PS/PB 选项卡切换, 默认标准差线) / 市值与营收 / 现金流与负债;
 无预留空槽 — 底部横向「＋ 添加图表」按键按需创建新图;
 模板加载 / 自由叠图配置 / 保存模板 / 工作台布局保存与恢复.
 """
@@ -434,7 +434,7 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
 
             render_group_editor(repo, code, i, slot)
 
-    # 估值模块 (PE/PS/PB 单图与选项卡走势): 参考线两组勾选框 (分位线/方差线, UI-4 v2);
+    # 估值模块 (PE/PS/PB 单图与选项卡走势): 参考线两组勾选框 (分位线/标准差线, UI-4 v2);
     # 参考线统计基于全局范围+屏蔽后实际显示时间段
     if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation", "valuation_tabs"):
         from bizlens.charts.modules import BAND_GROUPS, _BAND_GROUP_LABELS, normalize_bands

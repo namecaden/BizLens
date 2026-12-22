@@ -23,7 +23,7 @@ def _seed(ui_env, codes=("600900",)):
     for i, code in enumerate(codes):
         repo.stock_upsert(code, name=f"公司{code}")
         repo.watchlist_add(code)
-        # pe_ttm 递增序列 → 当前值处于高分位; 第二家公司递减 → 低分位
+        # pe_ttm 递增序列 → 当前值 σ偏离 > +1 (高位); 第二家公司递减 → < −1 (低位)
         pe_vals = [10.0 + j * 0.5 for j in range(10)]
         if i % 2 == 1:
             pe_vals = pe_vals[::-1]
@@ -69,14 +69,18 @@ def test_overview_sorted_table_and_status(ui_env):
     assert not at.exception
     assert any("低位 1 / 高位 1" in m.value for m in at.caption)
     df = _table(at)
-    # 默认 PE 分位升序: 递减序列 (600036, 低分位) 排第一
+    # 默认 PE σ偏离升序: 递减序列 (600036, σ偏离≈−1.49) 排第一
     assert len(df) == 2
     assert df.iloc[0]["公司"].startswith("600036")
     assert df.iloc[0]["信号"] == "低位"
     assert df.iloc[1]["信号"] == "高位"
+    # σ偏离数值核对: 10..14.5 步进0.5, 均值12.25, 样本σ≈1.514 → z≈±1.486
+    assert df.iloc[0]["PEσ偏离"] < -1.0
+    assert df.iloc[1]["PEσ偏离"] > 1.0
     # 行内深链 URL 列
     assert df.iloc[0]["操作"] == "?goto=600036"
-    assert set(df.columns) >= {"公司", "PE(TTM)", "PE分位", "信号", "PB", "PB分位", "股息率TTM", "操作"}
+    assert set(df.columns) >= {"公司", "PE(TTM)", "PEσ偏离", "信号", "PB", "PBσ偏离", "股息率TTM", "操作"}
+    assert "PE分位" not in df.columns  # v1.15.0: 分位列移除
 
 
 def test_overview_search_filters_table(ui_env):
@@ -117,14 +121,16 @@ def test_overview_sync_all_uses_pipeline(ui_env, monkeypatch):
     _seed(ui_env, codes=("600900", "600036"))
     calls = {}
 
-    def fake_run_sync(repo, targets):
+    def fake_run_sync(repo, targets, **kwargs):
         calls["targets"] = list(targets)
+        calls["with_market"] = kwargs.get("with_market", False)
 
     monkeypatch.setattr("bizlens.ui.page_data._run_sync", fake_run_sync)
     at = AppTest.from_file(APP, default_timeout=30).run()
     at.button(key="ov_sync_all").click().run()
     assert not at.exception
     assert calls["targets"] == ["600900", "600036"]
+    assert calls["with_market"] is True  # v1.15.0: 同步全部附带市场PE
 
 
 def test_overview_switch_cleans_ov_state(ui_env):

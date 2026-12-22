@@ -40,3 +40,12 @@ class DataSource(Protocol):
         """财报原件公告行: announcement_id/report_type/period/title/announce_date/
         detail_url/pdf_url. start/end 为 YYYYMMDD (缺省近8年→今天)."""
         ...
+
+    def market_pe(self, date: str) -> Row | None:
+        """全 A 市场市盈率行 (v1.15.0): date/pe_all/pe_ex_bank/n_all/n_ex_bank.
+        非交易日或无数据返回 None."""
+        ...
+
+    def trade_dates(self) -> list[str]:
+        """交易日历 (ISO 升序)."""
+        ...

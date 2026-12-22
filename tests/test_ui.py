@@ -127,11 +127,11 @@ def test_workspace_pe_bands_selector(ui_env):
     # both → 两组默认勾选
     assert at.checkbox(key="ws_0_e0_bandq").value is True
     assert at.checkbox(key="ws_0_e0_bandsigma").value is True
-    # 取消分位线 → 只剩方差组 (整组 3 条)
+    # 取消分位线 → 只剩标准差组 (整组 3 条)
     at.checkbox(key="ws_0_e0_bandq").uncheck().run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("sigma")
-    # 再取消方差线 → 无参考线
+    # 再取消标准差线 → 无参考线
     at.checkbox(key="ws_0_e0_bandsigma").uncheck().run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands({})
@@ -161,11 +161,11 @@ def test_workspace_ps_bands_partial_roundup(ui_env):
     assert not at.exception
     from bizlens.charts.modules import normalize_bands
 
-    # p25/p75 部分勾选 → 分位组整组开 (p50 补齐), 方差组关
+    # p25/p75 部分勾选 → 分位组整组开 (p50 补齐), 标准差组关
     assert at.checkbox(key="ws_0_e0_bandq").value is True
     assert at.checkbox(key="ws_0_e0_bandsigma").value is False
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("quantile")
-    # 勾上方差组 → 两组全开
+    # 勾上标准差组 → 两组全开
     at.checkbox(key="ws_0_e0_bandsigma").check().run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("both")
@@ -174,7 +174,7 @@ def test_workspace_ps_bands_partial_roundup(ui_env):
 def test_workspace_bands_legacy_string_and_template_sync(ui_env):
     """旧字符串 bands 兼容 + 换模板后勾选框以新模板 config 为权威 (epoch 隔离)."""
     repo = _seed_file_db(ui_env)
-    repo.preset_save("仅方差线", {"module": "pe_valuation", "bands": "sigma", "window": "all"}, builtin=False)
+    repo.preset_save("仅标准差线", {"module": "pe_valuation", "bands": "sigma", "window": "all"}, builtin=False)
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["ws_slots"] = [
         {"preset": "PE估值分析", "config": {"module": "pe_valuation", "range": "all", "bands": "quantile", "window": "all"}},
@@ -183,11 +183,11 @@ def test_workspace_bands_legacy_string_and_template_sync(ui_env):
     at.run()
     goto_page(at, "📈 分析工作台")
     assert not at.exception
-    # 旧字符串 quantile → 分位组开/方差组关
+    # 旧字符串 quantile → 分位组开/标准差组关
     assert at.checkbox(key="ws_0_e0_bandq").value is True
     assert at.checkbox(key="ws_0_e0_bandsigma").value is False
     # 换模板 → epoch 递增, 新勾选框状态来自新模板 (sigma), 不被旧 widget 值污染
-    at.selectbox(key="ws_0_e0_switch").set_value("仅方差线").run()
+    at.selectbox(key="ws_0_e0_switch").set_value("仅标准差线").run()
     assert not at.exception
     assert at.session_state["ws_epochs"][0] == 1
     assert at.checkbox(key="ws_0_e1_bandq").value is False

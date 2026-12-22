@@ -8,6 +8,8 @@
 - 分红: stock_fhps_detail_em (东财分红明细, 自算 TTM 股息率, M4 补齐)
 - 主营构成: stock_zygc_em (东财)
 - 个股信息: stock_individual_info_em (东财, 偶发连接重置, 依赖重试)
+- 市场市盈率: stock_industry_pe_ratio_cninfo (巨潮行业市盈率, 聚合全A加权静态PE,
+  含/剔除银行双口径, v1.15.0) + tool_trade_date_hist_sina (新浪交易日历)
 
 量价/分红为补充数据: 抓取失败不阻塞估值主数据, 失败原因记入 pop_notes() → 同步日志.
 """
@@ -121,6 +123,39 @@ def dv_ttm_series(closes: pd.Series, events: list[tuple[pd.Timestamp, float]]) -
     return (ttm.reindex(closes.index) / closes * 100.0).astype(float)
 
 
+# 中国上市公司协会行业分类: J66 货币金融服务 = 全部上市银行 (剔除银行口径的排除项)
+_BANK_INDUSTRY_CODE = "J66"
+
+
+def aggregate_market_pe(df: pd.DataFrame, date: str) -> Row | None:
+    """巨潮行业市盈率 (二级行业行) → 全 A 加权静态 PE 双口径 (v1.15.0).
+
+    加权 PE = Σ总市值 ÷ Σ净利润 (巨潮"纳入计算"口径已剔除亏损/暂停上市公司);
+    剔除银行 = 排除 J66 货币金融服务. 空表/无二级行/净利润非正 → None.
+    date 为 ISO 日期 (YYYY-MM-DD), 原样写入返回行.
+    """
+    if df is None or df.empty or "行业层级" not in df.columns:
+        return None
+    lv2 = df[pd.to_numeric(df["行业层级"], errors="coerce") == 2]
+    if lv2.empty:
+        return None
+    mc = pd.to_numeric(lv2["总市值-静态"], errors="coerce").fillna(0.0)
+    profit = pd.to_numeric(lv2["净利润-静态"], errors="coerce").fillna(0.0)
+    n = pd.to_numeric(lv2["纳入计算公司数量"], errors="coerce").fillna(0)
+    bank = lv2["行业编码"].astype(str) == _BANK_INDUSTRY_CODE
+    total_mc, total_np = float(mc.sum()), float(profit.sum())
+    ex_mc, ex_np = float(mc[~bank].sum()), float(profit[~bank].sum())
+    if total_np <= 0:
+        return None
+    return {
+        "date": date,
+        "pe_all": total_mc / total_np,
+        "pe_ex_bank": ex_mc / ex_np if ex_np > 0 else None,
+        "n_all": int(n.sum()),
+        "n_ex_bank": int(n[~bank].sum()),
+    }
+
+
 def _hist_func() -> Callable:
     """东财日线接口新旧名兼容 (ENV-3): akshare 1.20+ 改名 stock_zh_a_hist_em."""
     func = getattr(ak, "stock_zh_a_hist", None) or getattr(ak, "stock_zh_a_hist_em", None)
@@ -137,6 +172,7 @@ class AkshareSource:
         self.retries = retries
         self._name_hints: dict[str, str] = {}
         self._notes: list[str] = []
+        self._trade_dates: list[str] | None = None
 
     def pop_notes(self) -> list[str]:
         """取出并清空补充数据抓取警告 (管线写入同步日志)."""
@@ -312,3 +348,30 @@ class AkshareSource:
         if ok_categories == 0:
             self._notes.append("财报清单抓取失败(全部分类), 不阻塞其他数据")
         return rows
+
+    # ------------------------------------------------------------------
+    # 全 A 市场市盈率 (v1.15.0, 巨潮行业市盈率聚合)
+    # ------------------------------------------------------------------
+    def market_pe(self, date: str) -> Row | None:
+        """指定日期全 A 市场 PE (含/剔除银行双口径); 非交易日或当日无数据返回 None.
+
+        date 接受 ISO (YYYY-MM-DD) 或 YYYYMMDD. 巨潮历史约 2023-06 起.
+        空响应时 akshare 抛 ValueError (Length mismatch), 视为无数据跳过.
+        """
+        compact = date.replace("-", "")
+        iso = f"{compact[:4]}-{compact[4:6]}-{compact[6:8]}"
+        try:
+            df = self._call(
+                ak.stock_industry_pe_ratio_cninfo, retries=1,
+                symbol="证监会行业分类", date=compact,
+            )
+        except ValueError:
+            return None
+        return aggregate_market_pe(df, iso)
+
+    def trade_dates(self) -> list[str]:
+        """新浪交易日历 (ISO 升序, 实例内缓存, 供市场 PE 回填/增量取交易日)."""
+        if self._trade_dates is None:
+            df = self._call(ak.tool_trade_date_hist_sina)
+            self._trade_dates = sorted(str(d)[:10] for d in df["trade_date"])
+        return self._trade_dates

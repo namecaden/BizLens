@@ -21,6 +21,7 @@ from bizlens.storage.models import (
     FetchLog,
     FinancialItem,
     ItemMapping,
+    MarketPe,
     MarketQuote,
     ReportFiling,
     Stock,
@@ -221,6 +222,52 @@ class Repository:
         return (added, matched)
 
     # ------------------------------------------------------------------
+    # 全 A 市场市盈率 (v1.15.0, 无代码维度, 按日期唯一)
+    # ------------------------------------------------------------------
+    def market_pe_upsert(self, rows: list[Row]) -> tuple[int, int]:
+        """市场 PE upsert, 返回 (新增, 更新). 同批重复日期以最后一条为准."""
+        if not rows:
+            return (0, 0)
+        now = datetime.utcnow()
+        dedup: dict[str, Row] = {}
+        for row in rows:
+            row = dict(row)
+            row.setdefault("source", "akshare")
+            row["updated_at"] = now
+            dedup[row["date"]] = row
+        unique_rows = list(dedup.values())
+        with self._session_factory() as s, s.begin():
+            existing = set(
+                s.scalars(select(MarketPe.date).where(MarketPe.date.in_(list(dedup))))
+            )
+            matched = len(dedup.keys() & existing)
+            added = len(dedup) - matched
+            non_keys = [c for c in unique_rows[0] if c != "date"]
+            for i in range(0, len(unique_rows), 500):
+                chunk = unique_rows[i : i + 500]
+                stmt = sqlite_insert(MarketPe).values(chunk)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["date"],
+                    set_={c: stmt.excluded[c] for c in non_keys},
+                )
+                s.execute(stmt)
+        return (added, matched)
+
+    def market_pe_rows(self) -> list[Row]:
+        """市场 PE 全历史 (日期升序): date/pe_all/pe_ex_bank."""
+        with self._session_factory() as s:
+            rows = s.execute(
+                select(MarketPe.date, MarketPe.pe_all, MarketPe.pe_ex_bank)
+                .order_by(MarketPe.date)
+            ).all()
+        return [{"date": d, "pe_all": a, "pe_ex_bank": b} for d, a, b in rows]
+
+    def market_pe_last_date(self) -> str | None:
+        """库内最新市场 PE 日期 (增量同步起点); 空表返回 None."""
+        with self._session_factory() as s:
+            return s.scalar(select(func.max(MarketPe.date)))
+
+    # ------------------------------------------------------------------
     # 图表模板 / 工作台布局 (FR-16)
     # ------------------------------------------------------------------
     def preset_save(
@@ -392,6 +439,7 @@ class Repository:
                     ("watchlist", Watchlist),
                     ("financial_items", FinancialItem),
                     ("market_quotes", MarketQuote),
+                    ("market_pe", MarketPe),
                     ("business_segments", BusinessSegment),
                     ("report_filings", ReportFiling),
                     ("chart_presets", ChartPreset),

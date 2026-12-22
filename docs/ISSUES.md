@@ -516,3 +516,30 @@ HTML 样本导出 /tmp/opencode/bl_colors/；局域网服务重启（PID 336663�
 **验证**：全量 **261 passed**（258 基线不回退 + 净增 3）；真实库 5 公司 × PE/PS/PB 三 tab 冒烟全通过（各 1 估值线 + 3 条σ参考线），旧内置「估值三线走势」确认清理、「估值走势」播种正确。
 
 **剩余**：随 OPEN-8 Windows 手工走查（走查项更新：默认三图无空槽、底部＋添加、图1 选项卡切换）。
+
+---
+
+## 十五、2026-12-22 总览市场温度计 + 高低估 σ 口径（v1.15.0）
+
+**诉求（用户）**：① 概览界面接入整个 A 股市场的市盈率数据，带一个选项可选定是否去除银行数据；② 同时加上平均线和标准差的线；③ 之前的高低估数据也要改——使用的是**标准差不是方差**。
+
+**数据源调研（仅 akshare 约束）**：
+- 乐咕 `stock_a_ttm_lyr`：2005 起长历史，但匿名权限仅**月频**，等权平均/中位数口径，**无剔除银行**（等权下银行 45/5000+ 家影响 <1%）；页面 JS 与 API 探测确认无剔除银行 marketId
+- 巨潮 `stock_industry_pe_ratio_cninfo`：行业市盈率含**总市值/净利润/纳入计算公司数**，二级行业聚合可得真·剔除银行（排除 J66 货币金融服务）；**历史约 2023-06 起**（实测 2023-05 空、2023-06 有），日频每天 1 请求；静态 PE 口径
+- 中证全指 000985（`stock_zh_index_value_csindex`）：仅最近 20 天，不够
+- **用户拍板**：巨潮聚合 + 加权 PE 主口径 + ±1σ 阈值 + 分位列移除
+
+**实施**：
+- `storage/models.py` + 迁移 **0006**：`market_pe` 表（date 主键，pe_all/pe_ex_bank 双口径同行 + n_all/n_ex_bank），旧库自动升级
+- `sources/akshare_source.py`：`aggregate_market_pe` 纯函数（二级行 Σ总市值÷Σ净利润，剔 J66；一级行不参与防双重计算；空表/零分母 → None）+ `market_pe(date)`（空响应 ValueError 视为非交易日跳过）+ `trade_dates()`（新浪交易日历，实例缓存）；`DataSource` 协议扩展
+- `pipeline.py`：`sync_market_pe`——首次**月末交易日采样**回填（2023-06 起，约 43 请求）+ 当月逐日；此后每日增量（last_date 之后）；日志 code=MARKET/data_type=market_pe；失败记日志后抛出
+- `storage/repository.py`：`market_pe_upsert`（无 code 维度按日期 upsert）/`market_pe_rows`/`market_pe_last_date`；summary 计数加 market_pe
+- `charts/modules.py`：`market_pe_figure`（主线 + 均值灰点线/±1σ 红绿点划线，单点 σ=0 只画均值，空序列 ValueError）；**`_BAND_GROUP_LABELS["sigma"]`「方差线」→「标准差线 (均值 ±1σ)」**（工作台勾选框标签随动）
+- `ui/page_overview.py`：状态行下新增「🌡️ 全 A 市场市盈率」段（剔除银行 toggle `ov_ex_bank` + 更新/同步市场数据按钮 + 图 + 口径 caption）；**信号改 σ 口径**：`_valuation_snapshot` 返回 (当前值, σ偏离)，`_signal_word` < −1σ 低位 / > +1σ 高位；主表 PE分位/PB分位 → **PEσ偏离/PBσ偏离**，默认 σ偏离升序；状态行低/高位计数同改 σ；「同步全部」走 `_run_sync(with_market=True)`
+- `ui/page_data.py`：`_run_sync` 加 `with_market` 开关，一键同步全部附带市场 PE（同步选中不附带）
+- 术语：`page_workspace` 注释/文档字符串「方差线」→「标准差线」；测试内注释与用户预设名同步更名
+- 测试：新增 `tests/test_market_pe.py` **18 例**（聚合双口径/空表零分母/无银行 NaN、仓储 upsert 去重、月末采样 BVA/首次回填/增量/最新零查询/失败日志、图表参考线/单点/空表、UI 图+开关/空态同步/剔银行全缺警告、σ 边界 BVA/术语/切页复位）；`test_overview` 适配 σ 列与 with_market；AppTest PlotlyChart `.value` 不反序列化 figure → 从 `proto.spec` JSON 断言
+
+**验证**：全量 **279 passed**（261 基线不回退 + 净增 18）；真实库副本回填 **57 行**（2023-06-30~2026-12-21，当日巨潮未更新正确跳过），2026-12-18 含银行 **18.21**/剔银行 **23.04** 与接口直查一致；总览图 57 点 + 3 参考线（均值 17.65 / +1σ 19.86 / −1σ 15.44），剔银行开关切换正常；5 公司 σ 信号主表排序正确（珀莱雅 −1.51σ 低位，其余中位）；工作台勾选框标签「标准差线 (均值 ±1σ)」确认。
+
+**剩余**：随 OPEN-8 Windows 手工走查（新增走查项：总览市场温度计/剔除银行开关/市场数据同步、σ 信号列、标准差线标签）。

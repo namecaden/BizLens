@@ -18,6 +18,9 @@ class FakeSource:
     def __init__(self, fail: bool = False):
         self.fail = fail
         self.calls: list[tuple] = []
+        # 市场 PE 可编程数据 (v1.15.0): date → 行; calendar 为交易日历
+        self.pe_by_date: dict[str, dict] = {}
+        self.calendar: list[str] = []
 
     def stock_info(self, code: str) -> StockInfo:
         self.calls.append(("stock_info", code))
@@ -66,6 +69,18 @@ class FakeSource:
                            "&announcementId=1219403503&orgId=gssh0600900&announcementTime=2024-03-26",
              "pdf_url": "http://static.cninfo.com.cn/finalpage/2024-03-26/1219403503.PDF"},
         ]
+
+    def market_pe(self, date: str) -> dict | None:
+        self.calls.append(("market_pe", date))
+        if self.fail:
+            raise ConnectionError("fake network down")
+        return self.pe_by_date.get(date)
+
+    def trade_dates(self) -> list[str]:
+        self.calls.append(("trade_dates",))
+        if self.fail:
+            raise ConnectionError("fake network down")
+        return list(self.calendar)
 
 
 @pytest.fixture

@@ -88,10 +88,10 @@ def _watchlist(repo) -> None:
 
     targets = codes if sync_all else (sync_codes if do_sync_sel else [])
     if targets:
-        _run_sync(repo, targets)
+        _run_sync(repo, targets, with_market=sync_all)
 
 
-def _run_sync(repo, targets: list[str]) -> None:
+def _run_sync(repo, targets: list[str], with_market: bool = False) -> None:
     from bizlens.cli.main import get_source
 
     source = get_source(load_settings())
@@ -105,6 +105,16 @@ def _run_sync(repo, targets: list[str]) -> None:
                 except Exception as exc:  # noqa: BLE001
                     failed += 1
                     st.write(f"❌ {code} {data_type}: {str(exc)[:100]}")
+        if with_market:
+            # v1.15.0: 一键同步附带全 A 市场市盈率 (首次月采样回填, 此后每日增量)
+            from bizlens.pipeline import sync_market_pe
+
+            try:
+                added, updated = sync_market_pe(repo, source, progress=lambda m: st.write(m))
+                st.write(f"✅ 市场PE: 新增 {added}, 更新 {updated}")
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                st.write(f"❌ 市场PE: {str(exc)[:100]}")
         status.update(
             label="同步完成" if not failed else f"完成, {failed} 项失败",
             state="complete" if not failed else "error",

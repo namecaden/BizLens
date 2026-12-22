@@ -75,7 +75,7 @@ BAND_GROUPS = {
 }
 _BAND_GROUP_LABELS = {
     "quantile": "分位线 (25/50/75分位)",
-    "sigma": "方差线 (均值 ±1σ)",
+    "sigma": "标准差线 (均值 ±1σ)",
 }
 _LEGACY_BANDS = {
     "both": dict.fromkeys(BAND_KEYS, True),
@@ -178,6 +178,35 @@ def _clip_range(s: pd.Series, start, end) -> pd.Series:
     if end is not None:
         s = s[s.index <= end]
     return s
+
+
+def market_pe_figure(df: pd.DataFrame, exclude_bank: bool = False) -> go.Figure:
+    """全 A 市场市盈率图 (总览页, v1.15.0): 加权静态 PE + 均值/±1σ 参考线.
+
+    df: market_pe 历史 (DatetimeIndex, pe_all/pe_ex_bank 列);
+    exclude_bank: True 取剔除银行口径 (J66 货币金融服务).
+    均值/σ 基于所选口径的库内全历史; 单点 (σ=0) 只画均值线.
+    """
+    col = "pe_ex_bank" if exclude_bank else "pe_all"
+    s = df[col].dropna() if col in df.columns else pd.Series(dtype=float)
+    if s.empty:
+        raise ValueError("无市场市盈率数据")
+    label = "全A加权PE(剔银行)" if exclude_bank else "全A加权PE"
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=s.index, y=s.values, name=label, mode="lines"))
+    mu = float(s.mean())
+    sd = float(s.std()) if len(s) > 1 else 0.0
+    _pe_hline(fig, mu, "gray", "dot", f"均值 {mu:.2f}", "y")
+    if sd > 0:
+        _pe_hline(fig, mu + sd, "red", "dashdot", f"+1σ {mu + sd:.2f} (高估)", "y")
+        _pe_hline(fig, mu - sd, "green", "dashdot", f"-1σ {mu - sd:.2f} (低估)", "y")
+    fig.update_layout(
+        title=f"{label} · 均值±1σ", template=TEMPLATE_NAME,
+        hovermode="x unified", height=380,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    fig.update_yaxes(title_text="加权静态PE")
+    return fig
 
 
 def pe_valuation(
