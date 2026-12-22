@@ -1,10 +1,9 @@
-"""v1.14.0 工作台纵向重构测试: 默认三图 / 估值三线 / 现金流负债合并 / 全局屏蔽."""
+"""v1.14.0/v1.14.1 工作台重构测试: 默认三图 / 估值选项卡 / 动态添加 / 现金流负债合并 / 全局屏蔽."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -14,37 +13,16 @@ from tests.helpers import goto_page
 APP = str(Path(__file__).resolve().parent.parent / "bizlens" / "ui" / "app.py")
 
 
-def _extend_quotes(repo):
-    """PS/PB 首个可用日 = 2024-04-30 (年报/Q1 法定披露截止), 补充其后行情."""
-    repo.upsert_quotes("600900", [
-        {"trade_date": d.strftime("%Y-%m-%d"), "close": 25.0, "pe_ttm": 14.0, "total_mv": 6e11}
-        for d in pd.bdate_range("2024-04-30", "2024-06-28")
-    ])
-
-
 # ---------------------------------------------------------------- 图表模块
 
-def test_valuation_trio_default_sigma(stocked_repo):
-    """三线走势: PE/PS/PB 三行子图; 缺省方差线 (均值±1σ), 无分位线."""
+def test_valuation_tabs_preset_replaces_trio(stocked_repo):
+    """v1.14.1: 内置预设「估值走势」= 选项卡模块 (默认方差线); 旧「估值三线走势」自动清理."""
+    stocked_repo.preset_save("估值三线走势", {"module": "valuation_trio", "bands": "sigma"}, builtin=True)
     seed_builtin_presets(stocked_repo)
-    _extend_quotes(stocked_repo)
-    fig = build_figure(stocked_repo, "600900", {"module": "valuation_trio"})
-    assert len(fig.data) == 3
-    assert {t.name for t in fig.data} == {"PE(TTM)", "PS(TTM)", "PB(归母)"}
-    colors = {s.line.color for s in fig.layout.shapes}
-    assert colors == {"red", "green", "gray"}  # +1σ红 / -1σ绿 / 均值灰, 无分位橙
-    assert fig.layout.height == 720
-
-
-def test_valuation_trio_quantile_toggle(stocked_repo):
-    """勾选分位线组 → 25/50/75 三条 (绿/橙/红) 与方差组共存."""
-    seed_builtin_presets(stocked_repo)
-    _extend_quotes(stocked_repo)
-    fig = build_figure(stocked_repo, "600900", {"module": "valuation_trio", "bands": "both"})
-    colors = {s.line.color for s in fig.layout.shapes}
-    assert {"green", "orange", "red", "gray"} <= colors
-    # 三行子图各自有参考线 (每行 6 条 = 18)
-    assert len(fig.layout.shapes) == 18
+    preset = stocked_repo.preset_get("估值走势")
+    assert preset is not None and preset["builtin"]
+    assert preset["config"] == {"module": "valuation_tabs", "bands": "sigma"}
+    assert stocked_repo.preset_get("估值三线走势") is None  # 废弃内置清理
 
 
 def test_cashflow_debt_merge_and_period(stocked_repo):
@@ -104,25 +82,40 @@ def _seed(ui_env):
 
 
 def test_ui_default_three_charts(ui_env):
-    """打开工作台默认三图 (估值三线/市值与营收/现金流与负债) + 1 空槽, 纵向排列."""
+    """打开工作台默认三图 (估值走势/市值与营收/现金流与负债), 无预留空槽, 纵向排列."""
     _seed(ui_env)
     at = AppTest.from_file(APP, default_timeout=30).run()
     goto_page(at, "📈 分析工作台")
     assert not at.exception
     slots = at.session_state["ws_slots"]
-    assert [s["preset"] if s else None for s in slots] == [
-        "估值三线走势", "市值与营收", "现金流与负债", None,
-    ]
+    assert [s["preset"] for s in slots] == ["估值走势", "市值与营收", "现金流与负债"]
+    assert all(s is not None for s in slots)  # 无 None 预留槽
     assert any("纵向排列" in c.value for c in at.caption)
+    # 底部横向添加按键存在; 无待创建选择器
+    assert any(b.key == "ws_add_chart" for b in at.button)
+    assert all(not (sb.key or "").startswith("ws_add_") or sb.key == "ws_add_chart"
+               for sb in at.selectbox)
 
 
-def test_ui_trio_bands_default_sigma(ui_env):
-    """三线走势勾选框: 默认方差线开/分位线关; 勾分位 → 两组全开写回配置."""
+def test_ui_valuation_tabs(ui_env):
+    """图1 估值走势: 浏览器式选项卡 PE/PS/PB 单指标切换 (不同时显示)."""
+    _seed(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    goto_page(at, "📈 分析工作台")
+    assert not at.exception
+    tabs = {t.label: t for t in at.tabs}
+    for label in ("PE(TTM)", "PS(TTM)", "PB(归母)"):
+        assert label in tabs
+    # PE tab 内有图 (种子数据含 pe_ttm); PS/PB 缺数据时 tab 内为警告而非异常
+    assert len(tabs["PE(TTM)"].get("plotly_chart")) == 1
+
+
+def test_ui_valuation_tabs_bands_default_sigma(ui_env):
+    """估值走势勾选框: 默认方差线开/分位线关; 勾分位 → 两组全开写回配置 (三 tab 共用)."""
     _seed(ui_env)
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["ws_slots"] = [
-        {"preset": "估值三线走势", "config": {"module": "valuation_trio"}},
-        None, None, None,
+        {"preset": "估值走势", "config": {"module": "valuation_tabs"}},
     ]
     at.run()
     goto_page(at, "📈 分析工作台")
@@ -134,6 +127,50 @@ def test_ui_trio_bands_default_sigma(ui_env):
     from bizlens.charts.modules import normalize_bands
 
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("both")
+
+
+def test_ui_add_chart_flow(ui_env):
+    """v1.14.1: 底部「＋ 添加图表」→ 新槽选模板 → 关闭移除 (动态列表, 不占位)."""
+    _seed(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    goto_page(at, "📈 分析工作台")
+    assert len(at.session_state["ws_slots"]) == 3
+    at.button(key="ws_add_chart").click().run()
+    assert not at.exception
+    slots = at.session_state["ws_slots"]
+    assert len(slots) == 4 and slots[3] is None  # 待创建槽
+    at.selectbox(key="ws_add_3").set_value("市场表现").run()
+    assert not at.exception
+    assert at.session_state["ws_slots"][3]["preset"] == "市场表现"
+    at.button(key="ws_close_3").click().run()
+    assert not at.exception
+    assert len(at.session_state["ws_slots"]) == 3  # 关闭即移除, 不留 None
+
+
+def test_ui_add_chart_cancel(ui_env):
+    """待创建槽可取消: 点「× 取消」移除, 恢复原列表."""
+    _seed(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    goto_page(at, "📈 分析工作台")
+    at.button(key="ws_add_chart").click().run()
+    assert len(at.session_state["ws_slots"]) == 4
+    at.button(key="ws_addcancel_3").click().run()
+    assert not at.exception
+    assert len(at.session_state["ws_slots"]) == 3
+
+
+def test_ui_chart_cap(ui_env):
+    """图数上限 (6 张): 达上限后添加按键消失, 提示先关闭一张."""
+    _seed(ui_env)
+    at = AppTest.from_file(APP, default_timeout=30)
+    slot = {"preset": None, "config": {"normalize": False, "series": [
+        {"category": "quotes", "name": "close", "freq": "D"}]}}
+    at.session_state["ws_slots"] = [dict(slot) for _ in range(6)]
+    at.run()
+    goto_page(at, "📈 分析工作台")
+    assert not at.exception
+    assert all(b.key != "ws_add_chart" for b in at.button)
+    assert any("上限" in c.value for c in at.caption)
 
 
 def test_ui_cashflow_debt_period_switch(ui_env):

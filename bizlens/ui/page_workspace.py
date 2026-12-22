@@ -1,7 +1,8 @@
-"""页面 2: 纵向工作台 (FR-14/15/16, v1.14.0 重构).
+"""页面 2: 纵向工作台 (FR-14/15/16, v1.14.0 重构 / v1.14.1 动态槽位+估值选项卡).
 
 从上到下纵向排列 (不再 2×2 四宫格); 全局公司/时间范围/数据屏蔽统一控制所有图;
-打开默认三图: 估值三线走势 (PE/PS/PB, 默认方差线) / 市值与营收 / 现金流与负债;
+打开默认三图: 估值走势 (PE/PS/PB 选项卡切换, 默认方差线) / 市值与营收 / 现金流与负债;
+无预留空槽 — 底部横向「＋ 添加图表」按键按需创建新图;
 模板加载 / 自由叠图配置 / 保存模板 / 工作台布局保存与恢复.
 """
 
@@ -34,11 +35,17 @@ _QUOTE_LABELS = {
     "open": "开盘价", "high": "最高价", "low": "最低价",
     "volume": "成交量(手)", "amount": "成交额(元)", "turnover_rate": "换手率(%)",
 }
-_MAX_SLOTS = 4
+_MAX_SLOTS = 6  # v1.14.1: 动态槽位上限 (纵向滚动不受同屏约束, 防一次渲染过多图)
 _CURRENT_COMPANY = "(当前公司)"
 DEFAULT_SPAN_YEARS = 8  # 顶部默认时间跨度 (所有图默认 8 年)
-# v1.14.0: 打开默认三图 (纵向从上到下); 第 4 槽留空可自由添加
-_DEFAULT_PRESETS = ("估值三线走势", "市值与营收", "现金流与负债")
+# v1.14.1: 打开默认三图 (纵向从上到下), 无预留空槽; 底部「＋ 添加图表」按需创建
+_DEFAULT_PRESETS = ("估值走势", "市值与营收", "现金流与负债")
+# 估值走势选项卡 (v1.14.1): 浏览器式 tab 单指标切换, 复用单指标估值模块
+_VALUATION_TABS = (
+    ("PE(TTM)", "pe_valuation"),
+    ("PS(TTM)", "ps_valuation"),
+    ("PB(归母)", "pb_valuation"),
+)
 # v1.14.0: 子图独立时间窗口已移除 — 全局顶栏范围为唯一权威;
 # 旧模板/布局残留的 time_window/time_start/time_end 渲染时忽略
 _LEGACY_WINDOW_KEYS = ("time_window", "time_start", "time_end")
@@ -54,35 +61,59 @@ _SHAPE_TRANSFORMS = ["ma:4", "ma:8", "ewm:4", "normalize", "log", "diff", "cumsu
 
 
 def _slots() -> list:
+    """动态槽位列表 (v1.14.1): 长度随添加/关闭变化, None = 待创建新图.
+
+    兼容旧会话/旧布局的定长 4 槽 (含尾部 None 预留): 渲染时 None 显示创建选择器.
+    """
     if "ws_slots" not in st.session_state:
-        st.session_state.ws_slots = [None] * _MAX_SLOTS
+        st.session_state.ws_slots = []
     return st.session_state.ws_slots
 
 
 def _epochs() -> list:
     if "ws_epochs" not in st.session_state:
-        st.session_state.ws_epochs = [0] * _MAX_SLOTS
+        st.session_state.ws_epochs = []
     return st.session_state.ws_epochs
+
+
+def _epoch(i: int) -> int:
+    ep = _epochs()
+    while len(ep) <= i:
+        ep.append(0)
+    return ep[i]
 
 
 def _k(i: int, suffix: str) -> str:
     """UI-7: 槽位内 widget key 带 epoch, 换模板/关闭后旧状态天然失效."""
-    return f"ws_{i}_e{_epochs()[i]}_{suffix}"
+    return f"ws_{i}_e{_epoch(i)}_{suffix}"
 
 
 def _bump_epoch(i: int) -> None:
+    _epoch(i)
     _epochs()[i] += 1
 
 
+def _remove_slot(i: int) -> None:
+    """关闭/取消槽位: 从列表移除 (不再置 None 占位); 后续槽位索引前移,
+    统一提升 epoch 并清理编辑态, 避免旧 widget 状态串位."""
+    slots = _slots()
+    if 0 <= i < len(slots):
+        slots.pop(i)
+    for j in range(i, len(slots) + 1):
+        _bump_epoch(j)
+        st.session_state.pop(f"ws_edit_{j}", None)
+        st.session_state.pop(f"ws_ge_edit_{j}", None)
+        st.session_state.pop(f"ge_{j}", None)
+
+
 def _default_slots(repo) -> list:
-    """v1.14.0 打开默认三图: 估值三线走势 / 市值与营收 / 现金流与负债 (+1 空槽)."""
+    """v1.14.1 打开默认三图: 估值走势 / 市值与营收 / 现金流与负债 (无预留空槽)."""
     slots: list = []
     for name in _DEFAULT_PRESETS:
         preset = repo.preset_get(name)
-        slots.append(
-            {"preset": name, "config": copy.deepcopy(preset["config"])} if preset else None
-        )
-    return slots + [None] * (_MAX_SLOTS - len(slots))
+        if preset:
+            slots.append({"preset": name, "config": copy.deepcopy(preset["config"])})
+    return slots
 
 
 def _global_excludes() -> list:
@@ -178,8 +209,8 @@ def _workspace_and_templates(repo) -> None:
         ws_name = c1.text_input("布局名称", placeholder="如 我的常用视图", key="ws_save_name")
         if c2.button("💾 保存工作台", width="stretch") and ws_name.strip():
             slots = [
-                {"preset": s["preset"], "config": s["config"]} if s else None
-                for s in _slots()
+                {"preset": s["preset"], "config": s["config"]}
+                for s in _slots() if s  # 待创建空槽不入布局
             ]
             repo.preset_save(ws_name.strip(), {"slots": slots}, type_="workspace")
             st.success(f"工作台「{ws_name.strip()}」已保存 (随 .db 迁移)")
@@ -189,15 +220,18 @@ def _workspace_and_templates(repo) -> None:
             pick = c1.selectbox("恢复布局", [w["name"] for w in workspaces], key="ws_load_pick")
             if c2.button("📂 恢复", width="stretch"):
                 cfg = repo.preset_get(pick, type_="workspace")["config"]
-                loaded = cfg.get("slots", [])[:_MAX_SLOTS]
+                # v1.14.1: 动态槽位 — 过滤旧布局的空槽预留, 截断到上限
+                loaded = [s for s in cfg.get("slots", []) if s][:_MAX_SLOTS]
                 # v1.14.0: 旧布局残留的子图时间窗口/单图屏蔽清理 (全局统一控制)
                 for s in loaded:
-                    if s and isinstance(s.get("config"), dict):
+                    if isinstance(s.get("config"), dict):
                         for key in (*_LEGACY_WINDOW_KEYS, "exclude"):
                             s["config"].pop(key, None)
-                st.session_state.ws_slots = loaded + [None] * (_MAX_SLOTS - len(loaded))
-                for j in range(_MAX_SLOTS):
+                st.session_state.ws_slots = loaded
+                for j in range(len(loaded) + 1):
                     _bump_epoch(j)
+                    st.session_state.pop(f"ws_edit_{j}", None)
+                    st.session_state.pop(f"ws_ge_edit_{j}", None)
                 st.rerun()
     with tab_tpl:
         presets = repo.preset_list(type_="chart")
@@ -229,7 +263,8 @@ def _workspace_and_templates(repo) -> None:
 
 
 def _empty_slot(repo, i: int) -> None:
-    st.markdown(f"##### 图 {i + 1}")
+    """待创建槽位 (点「＋ 添加图表」后出现): 选模板/自由叠图, 可取消."""
+    st.markdown(f"##### 图 {i + 1} · 新建")
     presets = repo.preset_list(type_="chart")
     names = [p["name"] for p in presets]
     pick = st.selectbox(
@@ -245,7 +280,11 @@ def _empty_slot(repo, i: int) -> None:
         _load_preset_into_slot(repo, i, pick)
         st.rerun()
     else:
-        st.caption("空位: 选一个模板, 或自由叠图")
+        c1, c2 = st.columns([4, 1])
+        c1.caption("选一个模板, 或自由叠图")
+        if c2.button("× 取消", key=f"ws_addcancel_{i}", width="stretch"):
+            _remove_slot(i)
+            st.rerun()
 
 
 def _config_panel(repo, code: str, i: int, slot: dict) -> None:
@@ -395,12 +434,12 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
 
             render_group_editor(repo, code, i, slot)
 
-    # 估值模块 (PE/PS/PB 单图与三线走势): 参考线两组勾选框 (分位线/方差线, UI-4 v2);
+    # 估值模块 (PE/PS/PB 单图与选项卡走势): 参考线两组勾选框 (分位线/方差线, UI-4 v2);
     # 参考线统计基于全局范围+屏蔽后实际显示时间段
-    if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation", "valuation_trio"):
+    if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation", "valuation_tabs"):
         from bizlens.charts.modules import BAND_GROUPS, _BAND_GROUP_LABELS, normalize_bands
 
-        default_bands = "sigma" if config.get("module") == "valuation_trio" else "both"
+        default_bands = "sigma" if config.get("module") == "valuation_tabs" else "both"
         cur_bands = normalize_bands(config.get("bands", default_bands))
         # 旧模板部分勾选向上归整: 组内任一条开 → 整组视为开 (不丢已有可见线), 归整写回 config
         group_on = {g: any(cur_bands[k] for k in keys) for g, keys in BAND_GROUPS.items()}
@@ -433,15 +472,34 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         else:
             st.info("全局范围内无财报季度数据")
 
-    try:
-        fig = build_figure(repo, code, config, start, end)
-        if not fig.data:
-            st.info("当前范围内无可绘数据")
-        else:
-            # key 随范围/屏蔽变化: 换范围即重建组件, 重置前端缩放状态, 保证实时按新窗口渲染
-            st.plotly_chart(fig, width="stretch", key=f"ws_fig_{i}_{start}_{end}_{len(config.get('exclude') or [])}")
-    except ValueError as exc:
-        st.warning(f"无法渲染: {exc}")
+    if config.get("module") == "valuation_tabs":
+        # v1.14.1: 浏览器式选项卡 — PE/PS/PB 单指标切换显示 (不同时呈现);
+        # 参考线勾选框在选项卡上方, 三个 tab 共用同一 bands 配置
+        tabs = st.tabs([label for label, _ in _VALUATION_TABS])
+        for t, (label, module) in enumerate(_VALUATION_TABS):
+            with tabs[t]:
+                sub = {**config, "module": module}
+                try:
+                    fig = build_figure(repo, code, sub, start, end)
+                    if not fig.data:
+                        st.info("当前范围内无可绘数据")
+                    else:
+                        st.plotly_chart(
+                            fig, width="stretch",
+                            key=f"ws_fig_{i}_t{t}_{start}_{end}_{len(config.get('exclude') or [])}",
+                        )
+                except ValueError as exc:
+                    st.warning(f"无法渲染: {exc}")
+    else:
+        try:
+            fig = build_figure(repo, code, config, start, end)
+            if not fig.data:
+                st.info("当前范围内无可绘数据")
+            else:
+                # key 随范围/屏蔽变化: 换范围即重建组件, 重置前端缩放状态, 保证实时按新窗口渲染
+                st.plotly_chart(fig, width="stretch", key=f"ws_fig_{i}_{start}_{end}_{len(config.get('exclude') or [])}")
+        except ValueError as exc:
+            st.warning(f"无法渲染: {exc}")
 
     _stats_expander(repo, code, config, start, end)
 
@@ -462,9 +520,7 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         _load_preset_into_slot(repo, i, pick)
         st.rerun()
     if c3.button("× 关闭", key=f"ws_close_{i}", width="stretch"):
-        _slots()[i] = None
-        st.session_state[f"ws_edit_{i}"] = False
-        _bump_epoch(i)
+        _remove_slot(i)
         st.rerun()
 
 
@@ -472,16 +528,24 @@ def render() -> None:
     st.title("📈 分析工作台")
     setup_metrics()
     repo = get_repo()
-    code, (start, end) = _top_bar(repo)
-
+    # 默认三图须在顶栏之前初始化 (顶栏内布局保存会读 _slots())
     if "ws_slots" not in st.session_state:
         st.session_state.ws_slots = _default_slots(repo)
+    code, (start, end) = _top_bar(repo)
+
     slots = _slots()
-    # v1.14.0: 纵向从上到下排列 (不再 2×2 四宫格), 每图全宽
-    for i in range(_MAX_SLOTS):
+    # v1.14.1: 纵向从上到下动态排列, 每图全宽; 无预留空槽
+    for i, slot in enumerate(slots):
         with st.container(border=True):
-            if slots[i] is None:
+            if slot is None:
                 _empty_slot(repo, i)
             else:
-                _occupied_slot(repo, code, i, slots[i], start, end)
+                _occupied_slot(repo, code, i, slot, start, end)
+    # 底部横向「＋ 添加图表」按键: 点击创建新图槽位 (选模板或自由叠图)
+    if len(slots) < _MAX_SLOTS:
+        if st.button("＋ 添加图表", key="ws_add_chart", width="stretch"):
+            slots.append(None)
+            st.rerun()
+    else:
+        st.caption(f"已达图数上限 {_MAX_SLOTS} 张 — 关闭一张后可再添加")
     st.caption("纵向排列 · 顶部时间范围与全局数据屏蔽统一作用于所有图; 模板与公司无关, 切换公司即一键套用")

@@ -81,8 +81,8 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
             "series": [{"category": "quotes", "name": "close", "freq": "W-FRI"}],
         },
     ),
-    # v1.14.0 工作台默认三图 (纵向排列, 打开即显示)
-    ("估值三线走势", {"module": "valuation_trio", "bands": "sigma"}),
+    # v1.14.0 工作台默认三图 (纵向排列, 打开即显示); v1.14.1 图1 改选项卡单指标切换
+    ("估值走势", {"module": "valuation_tabs", "bands": "sigma"}),
     (
         "市值与营收",
         {

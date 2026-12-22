@@ -68,6 +68,8 @@ def test_all_builtin_presets_render(stocked_repo):
     seed_builtin_mappings(stocked_repo)
     seed_builtin_presets(stocked_repo)
     for name, config in BUILTIN_PRESETS:
+        if config.get("module") == "valuation_tabs":
+            continue  # UI 层选项卡模块 (tab 内分发 PE/PS/PB 单指标模块), 见 test_workspace_v2
         if config.get("module") == "multi_compare":
             stocked_repo.stock_upsert("000651", name="格力电器")
             stocked_repo.watchlist_add("000651")

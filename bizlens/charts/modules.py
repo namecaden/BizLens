@@ -169,6 +169,17 @@ def _valuation_figure(
     return fig
 
 
+def _clip_range(s: pd.Series, start, end) -> pd.Series:
+    """范围裁剪; 空序列守卫 (无法计算时返回空 RangeIndex 序列, 与 Timestamp 比较会抛 TypeError)."""
+    if s.empty:
+        return s
+    if start is not None:
+        s = s[s.index >= start]
+    if end is not None:
+        s = s[s.index <= end]
+    return s
+
+
 def pe_valuation(
     repo: Repository,
     code: str,
@@ -182,7 +193,7 @@ def pe_valuation(
     config 选项:
     - show_price / show_static: 可选叠加收盘价 / PE静 (默认关, 开启后恢复双轴)
     - bands: 布尔字典任意组合 (兼容旧 both/quantile/sigma 字符串)
-    参考线统计基于图表实际显示的时间段 (时间窗口由工作台顶部/子图配置决定).
+    参考线统计基于图表实际显示的时间段 (全局顶栏范围 + 全局屏蔽决定).
     """
     pe_ttm = get_series(repo, code, "quotes", "pe_ttm", start, end, "D")
     excludes = config.get("exclude")
@@ -212,11 +223,7 @@ def ps_valuation(
     PS(TTM) = 总市值 / TTM 营业收入, 自算 point-in-time (无未来函数).
     config 选项与 PE 估值一致: show_price / bands / exclude.
     """
-    ps = ps_ttm_series(repo, code)
-    if start is not None:
-        ps = ps[ps.index >= start]
-    if end is not None:
-        ps = ps[ps.index <= end]
+    ps = _clip_range(ps_ttm_series(repo, code), start, end)
     excludes = config.get("exclude")
     ps = apply_exclude(ps, excludes)
     if ps.dropna().empty:
@@ -267,11 +274,7 @@ def pb_valuation(
     PB = 总市值 / (归母净资产 - 其他权益工具), point-in-time 自算; 金融/重资产行业主锚.
     config 选项与 PE/PS 估值一致: show_price / bands / exclude.
     """
-    pb = pb_parent_series(repo, code)
-    if start is not None:
-        pb = pb[pb.index >= start]
-    if end is not None:
-        pb = pb[pb.index <= end]
+    pb = _clip_range(pb_parent_series(repo, code), start, end)
     excludes = config.get("exclude")
     pb = apply_exclude(pb, excludes)
     if pb.dropna().empty:
@@ -460,60 +463,6 @@ def structure_bar(
     return fig
 
 
-def _clip_range(s: pd.Series, start, end) -> pd.Series:
-    if s.empty:  # 空序列索引可能是 RangeIndex, 与 Timestamp 比较会抛 TypeError
-        return s
-    if start is not None:
-        s = s[s.index >= start]
-    if end is not None:
-        s = s[s.index <= end]
-    return s
-
-
-def valuation_trio(
-    repo: Repository,
-    code: str,
-    config: dict,
-    start: pd.Timestamp | None,
-    end: pd.Timestamp | None,
-    codes: list[str] | None = None,
-) -> go.Figure:
-    """PE/PS/PB 三线走势 (v1.14.0 默认图1): 三行共享 X 轴子图, 各自独立参考线.
-
-    参考线两组勾选框 (分位线/方差线), 缺省方差线 (均值±1σ);
-    统计基于全局范围+屏蔽后各线实际显示区间. 三序列量纲不同 (PE~十/PS~个位/PB~1),
-    不做归一化叠画, 分行保留绝对值与参考线语义.
-    """
-    from plotly.subplots import make_subplots
-
-    excludes = config.get("exclude")
-    pe = apply_exclude(get_series(repo, code, "quotes", "pe_ttm", start, end, "D"), excludes)
-    ps = apply_exclude(_clip_range(ps_ttm_series(repo, code), start, end), excludes)
-    pb = apply_exclude(_clip_range(pb_parent_series(repo, code), start, end), excludes)
-    rows_data = [("PE(TTM)", pe, 1), ("PS(TTM)", ps, 2), ("PB(归母)", pb, 2)]
-    if all(s.dropna().empty for _, s, _ in rows_data):
-        raise ValueError(f"{code} 无估值数据 (PE/PS/PB 均缺), 请先同步")
-
-    bands = normalize_bands(config.get("bands", "sigma"))
-    fig = make_subplots(
-        rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06,
-        subplot_titles=("PE(TTM)", "PS(TTM)", "PB(归母)"),
-    )
-    for row, (label, s, prec) in enumerate(rows_data, start=1):
-        if s.dropna().empty:
-            continue
-        fig.add_trace(go.Scatter(x=s.index, y=s.values, name=label, mode="lines"), row=row, col=1)
-        yref = "y" if row == 1 else f"y{row}"
-        _valuation_bands(fig, s.dropna(), {"bands": bands}, precision=prec, yref=yref)
-        fig.update_yaxes(title_text=label, row=row, col=1)
-    fig.update_layout(
-        title=config.get("title") or f"{code} 估值三线走势 · {_bands_label(bands)}",
-        template=TEMPLATE_NAME, hovermode="x unified", height=720,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02),
-    )
-    return fig
-
-
 # ----------------------------------------------------------------------
 # 现金流与负债 (v1.14.0 默认图3): 同类科目合并, 按报告期点选切换
 # ----------------------------------------------------------------------
@@ -662,6 +611,5 @@ MODULE_BUILDERS = {
     "segments_composition": segments_composition,
     "multi_compare": multi_compare,
     "structure_bar": structure_bar,
-    "valuation_trio": valuation_trio,
     "cashflow_debt": cashflow_debt,
 }
