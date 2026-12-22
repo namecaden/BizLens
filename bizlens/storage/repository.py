@@ -109,6 +109,17 @@ class Repository:
                 for r in rows
             ]
 
+    def financial_periods(self, code: str) -> list[str]:
+        """去重报告期列表 (降序): 现金流负债图季度点选切换用."""
+        with self._session_factory() as s:
+            rows = s.execute(
+                select(FinancialItem.period)
+                .where(FinancialItem.code == code)
+                .distinct()
+                .order_by(FinancialItem.period.desc())
+            ).all()
+            return [r[0] for r in rows]
+
     # ------------------------------------------------------------------
     # 财报原件公告 (财报原件模块)
     # ------------------------------------------------------------------

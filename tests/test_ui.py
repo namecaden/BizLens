@@ -139,10 +139,6 @@ def test_workspace_pe_bands_selector(ui_env):
     at.checkbox(key="ws_0_e0_bandq").check().run()
     assert not at.exception
     assert at.session_state["ws_slots"][0]["config"]["bands"] == normalize_bands("quantile")
-    # 子图时间窗口: 默认跟随顶部 → 选 5y 写入 time_window (旧 window 统计窗口控件已移除)
-    at.selectbox(key="ws_0_e0_tw").set_value("5y").run()
-    assert not at.exception
-    assert at.session_state["ws_slots"][0]["config"]["time_window"] == "5y"
 
 
 def test_workspace_ps_bands_partial_roundup(ui_env):
@@ -203,7 +199,7 @@ def test_workspace_bands_legacy_string_and_template_sync(ui_env):
 
 
 def test_workspace_exclude_panel(ui_env):
-    """FR-17: UI 添加/移除屏蔽段 → 配置即时更新, 每图独立."""
+    """FR-17 (v1.14.0): 屏蔽改为全局统一 — 单图不再有独立屏蔽面板, 所有图共用 ws_exclude."""
     _seed_file_db(ui_env)
     at = AppTest.from_file(APP, default_timeout=30)
     at.session_state["ws_slots"] = [
@@ -213,23 +209,20 @@ def test_workspace_exclude_panel(ui_env):
             {"category": "quotes", "name": "close", "freq": "D"}]}},
         None, None,
     ]
+    at.session_state["ws_exclude"] = [{"start": "2024-01-01", "end": "2024-01-31"}]
     at.run()
     goto_page(at, "📈 分析工作台")
     assert not at.exception
-    import datetime
-
-    at.date_input(key="ws_0_e0_exstart").set_value(datetime.date(2024, 1, 1)).run()
-    at.date_input(key="ws_0_e0_exend").set_value(datetime.date(2024, 1, 31)).run()
-    at.button(key="ws_0_exadd").click().run()
-    assert not at.exception
-    assert at.session_state["ws_slots"][0]["config"]["exclude"] == [
-        {"start": "2024-01-01", "end": "2024-01-31"}]
-    # 图2 不受图1 屏蔽影响 (每图独立)
+    # 单图屏蔽控件已移除; 全局屏蔽面板存在
+    assert all(sb.key != "ws_0_e0_exstart" for sb in at.date_input)
+    assert any(b.key == "ws_gexadd" for b in at.button)
+    # 单图配置不落 exclude (渲染时由全局 ws_exclude 统一覆盖)
+    assert "exclude" not in at.session_state["ws_slots"][0]["config"]
     assert "exclude" not in at.session_state["ws_slots"][1]["config"]
-    # 移除
-    at.button(key="ws_0_exdel_0").click().run()
+    # 全局移除屏蔽段
+    at.button(key="ws_gexdel_0").click().run()
     assert not at.exception
-    assert at.session_state["ws_slots"][0]["config"]["exclude"] == []
+    assert at.session_state["ws_exclude"] == []
 
 
 def test_valuation_guide_page(ui_env):

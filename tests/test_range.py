@@ -157,42 +157,32 @@ def test_ui_range_switch_realtime(ui_env):
     assert at.session_state["ws_end"] == datetime.date(2024, 1, 31)
 
 
-def test_ui_slot_time_window_inherit_and_override(ui_env):
-    """子图时间窗口: 未设置跟随顶部; 设置后按子图配置; 可切回跟随."""
+def test_ui_global_exclude_panel(ui_env):
+    """v1.14.0: 全局数据屏蔽统一控制 — 添加/移除写入会话 ws_exclude, 不落单图配置."""
     _seed(ui_env)
     at = _at_with_slot()
     at.run()
     goto_page(at, "📈 分析工作台")
     assert not at.exception
-    assert at.selectbox(key="ws_0_e0_tw").value == "inherit"
-    # 子图独立窗口
-    at.selectbox(key="ws_0_e0_tw").set_value("all").run()
+    at.date_input(key="ws_gexstart").set_value(datetime.date(2024, 2, 1)).run()
+    at.date_input(key="ws_gexend").set_value(datetime.date(2024, 2, 29)).run()
+    at.button(key="ws_gexadd").click().run()
     assert not at.exception
-    assert at.session_state["ws_slots"][0]["config"]["time_window"] == "all"
-    # 自定义起止日期
-    at.selectbox(key="ws_0_e0_tw").set_value("custom").run()
+    assert at.session_state["ws_exclude"] == [{"start": "2024-02-01", "end": "2024-02-29"}]
+    # 单图配置不再持有 exclude (渲染时全局覆盖)
+    assert "exclude" not in at.session_state["ws_slots"][0]["config"]
+    # 移除屏蔽段
+    at.button(key="ws_gexdel_0").click().run()
     assert not at.exception
-    at.date_input(key="ws_0_e0_tw_start").set_value(datetime.date(2024, 1, 1)).run()
-    assert not at.exception
-    cfg = at.session_state["ws_slots"][0]["config"]
-    assert cfg["time_window"] == "custom" and cfg["time_start"] == "2024-01-01"
-    # 切回跟随顶部 → 清理子图窗口配置
-    at.selectbox(key="ws_0_e0_tw").set_value("inherit").run()
-    assert not at.exception
-    cfg = at.session_state["ws_slots"][0]["config"]
-    assert "time_window" not in cfg and "time_start" not in cfg and "time_end" not in cfg
+    assert at.session_state["ws_exclude"] == []
 
 
-def test_resolve_slot_range_semantics():
-    """未设置 → 用顶部范围; 相对窗口/全历史/自定义 → 用子图配置."""
-    from bizlens.ui.page_workspace import _resolve_slot_range
-
-    gs, ge = pd.Timestamp("2024-01-01"), pd.Timestamp("2024-12-31")
-    assert _resolve_slot_range({}, gs, ge) == (gs, ge)
-    assert _resolve_slot_range({"time_window": "inherit"}, gs, ge) == (gs, ge)
-    assert _resolve_slot_range({"time_window": "all"}, gs, ge) == (None, None)
-    s, e = _resolve_slot_range({"time_window": "5y"}, gs, ge)
-    assert e == pd.Timestamp.today().normalize() and s == e - pd.DateOffset(years=5)
-    assert _resolve_slot_range(
-        {"time_window": "custom", "time_start": "2024-02-01", "time_end": "2024-03-01"}, gs, ge
-    ) == (pd.Timestamp("2024-02-01"), pd.Timestamp("2024-03-01"))
+def test_ui_legacy_time_window_ignored(ui_env):
+    """v1.14.0: 子图时间窗口控件已移除; 旧模板残留 time_window 不影响渲染 (全局范围唯一权威)."""
+    _seed(ui_env)
+    at = _at_with_slot()
+    at.session_state["ws_slots"][0]["config"]["time_window"] = "all"
+    at.run()
+    goto_page(at, "📈 分析工作台")
+    assert not at.exception
+    assert all(sb.key != "ws_0_e0_tw" for sb in at.selectbox)

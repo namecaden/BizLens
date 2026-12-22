@@ -10,9 +10,9 @@ from bizlens.charts import BUILTIN_PRESETS, build_figure, seed_builtin_presets
 
 
 def test_seed_idempotent(stocked_repo):
-    assert seed_builtin_presets(stocked_repo) == 11
+    assert seed_builtin_presets(stocked_repo) == len(BUILTIN_PRESETS)
     assert seed_builtin_presets(stocked_repo) == 0
-    assert len(stocked_repo.preset_list()) == 11
+    assert len(stocked_repo.preset_list()) == len(BUILTIN_PRESETS)
 
 
 def test_seed_upgrades_outdated_builtin(stocked_repo):

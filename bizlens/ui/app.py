@@ -27,6 +27,7 @@ _PAGE_KEY_PREFIXES: dict[str, tuple[str, ...]] = {
 }
 _PRESERVED_KEYS = {
     "ws_slots", "ws_epochs", "ws_code", "ws_range", "ws_start", "ws_end",
+    "ws_exclude",  # v1.14.0 全局数据屏蔽: 与布局同为工作台会话态, 切页不丢
     "rp_result", "_page",
 }
 

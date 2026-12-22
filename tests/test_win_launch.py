@@ -235,11 +235,13 @@ def test_ensure_db_creates_and_seeds(tmp_path):
     from bizlens.storage.db import make_engine
     from bizlens.storage.repository import Repository
 
+    from bizlens.charts.presets import BUILTIN_PRESETS
+
     repo = Repository(make_engine(settings.db_url))
-    assert len(repo.preset_list()) == 11  # 内置预设已播种
+    assert len(repo.preset_list()) == len(BUILTIN_PRESETS)  # 内置预设已播种
     repo.preset_save("我的模板", {"series": []})
     win.ensure_db(settings)  # OPEN-2: 库已存在也幂等播种 (不覆盖用户模板)
-    assert len(repo.preset_list()) == 12
+    assert len(repo.preset_list()) == len(BUILTIN_PRESETS) + 1
     assert repo.preset_get("我的模板") is not None
 
 
@@ -259,7 +261,9 @@ def test_ensure_db_upgrades_old_builtin_presets(tmp_path):
     assert repo.preset_get("价格vs营收(近8年)") is None  # 废弃内置清理
     assert repo.preset_get("价格vs营收") is not None
     assert repo.preset_get("PB估值分析") is not None
-    assert len(repo.preset_list()) == 11
+    from bizlens.charts.presets import BUILTIN_PRESETS
+
+    assert len(repo.preset_list()) == len(BUILTIN_PRESETS)
 
 
 # ---------------------------------------------------------------- 连接探测解析

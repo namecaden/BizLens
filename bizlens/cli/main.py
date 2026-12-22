@@ -245,7 +245,7 @@ def export(
 
 @app.command()
 def ui() -> None:
-    """启动 Streamlit UI (数据管理 / 四图工作台 / 报告导出 / 估值备忘录), 自动打开浏览器."""
+    """启动 Streamlit UI (数据管理 / 纵向工作台 / 报告导出 / 估值备忘录), 自动打开浏览器."""
     import subprocess
     import sys
     import threading

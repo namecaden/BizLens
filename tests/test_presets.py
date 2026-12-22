@@ -64,7 +64,9 @@ def test_cli_init_seeds_presets(cli_env):
     result = CliRunner().invoke(app, ["init"])
     assert result.exit_code == 0, result.output
     assert "内置图表预设" in result.output
+    from bizlens.charts.presets import BUILTIN_PRESETS
+
     repo = Repository(make_engine(f"sqlite:///{cli_env / 'data' / 'bizlens.db'}"))
-    assert len(repo.preset_list()) == 11
+    assert len(repo.preset_list()) == len(BUILTIN_PRESETS)
     assert len(repo.mapping_list()) == 1  # 内置合并方案同步播种
     repo.engine.dispose()

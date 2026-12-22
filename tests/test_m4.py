@@ -214,7 +214,9 @@ def test_export_snapshot(cli_env, mock_source):
     n_quotes = conn.execute("SELECT COUNT(*) FROM market_quotes").fetchone()[0]
     n_presets = conn.execute("SELECT COUNT(*) FROM chart_presets").fetchone()[0]
     conn.close()
-    assert n_quotes == 2 and n_presets == 11
+    from bizlens.charts.presets import BUILTIN_PRESETS
+
+    assert n_quotes == 2 and n_presets == len(BUILTIN_PRESETS)
 
 
 def test_export_csv_and_custom_dest(cli_env, mock_source):

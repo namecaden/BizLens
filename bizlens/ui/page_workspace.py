@@ -1,6 +1,7 @@
-"""页面 2: 四图工作台 (FR-14/15/16).
+"""页面 2: 纵向工作台 (FR-14/15/16, v1.14.0 重构).
 
-2×2 最多 4 张图; 全局公司/范围联动 (一键换公司);
+从上到下纵向排列 (不再 2×2 四宫格); 全局公司/时间范围/数据屏蔽统一控制所有图;
+打开默认三图: 估值三线走势 (PE/PS/PB, 默认方差线) / 市值与营收 / 现金流与负债;
 模板加载 / 自由叠图配置 / 保存模板 / 工作台布局保存与恢复.
 """
 
@@ -14,7 +15,7 @@ import streamlit as st
 
 from bizlens.charts import build_figure
 from bizlens.core.statistics import describe
-from bizlens.series.access import apply_exclude, get_series, list_series, resolve_range
+from bizlens.series.access import apply_exclude, get_series, list_series
 from bizlens.ui.common import (
     company_has_data,
     company_options,
@@ -36,31 +37,17 @@ _QUOTE_LABELS = {
 _MAX_SLOTS = 4
 _CURRENT_COMPANY = "(当前公司)"
 DEFAULT_SPAN_YEARS = 8  # 顶部默认时间跨度 (所有图默认 8 年)
-# 子图时间窗口: 未设置(跟随顶部) / 相对滚动窗口 / 全历史 / 自定义起止
-_TIME_WINDOW_LABELS = {
-    "inherit": "跟随顶部", "1y": "近1年", "3y": "近3年", "5y": "近5年", "8y": "近8年",
-    "all": "全历史", "custom": "自定义",
-}
+# v1.14.0: 打开默认三图 (纵向从上到下); 第 4 槽留空可自由添加
+_DEFAULT_PRESETS = ("估值三线走势", "市值与营收", "现金流与负债")
+# v1.14.0: 子图独立时间窗口已移除 — 全局顶栏范围为唯一权威;
+# 旧模板/布局残留的 time_window/time_start/time_end 渲染时忽略
+_LEGACY_WINDOW_KEYS = ("time_window", "time_start", "time_end")
 
 
 def _default_span() -> tuple[datetime.date, datetime.date]:
     """顶部默认时间范围: 今天往前 8 年 ~ 今天."""
     end = pd.Timestamp.today().normalize()
     return (end - pd.DateOffset(years=DEFAULT_SPAN_YEARS)).date(), end.date()
-
-
-def _resolve_slot_range(config: dict, start, end):
-    """子图生效时间范围: 子图配置优先; 未设置 → 使用顶部(全局)范围."""
-    mode = config.get("time_window") or "inherit"
-    if mode in ("inherit", "custom", "all", "1y", "3y", "5y", "8y"):
-        if mode == "inherit":
-            return start, end
-        if mode == "custom":
-            s = pd.Timestamp(config["time_start"]) if config.get("time_start") else start
-            e = pd.Timestamp(config["time_end"]) if config.get("time_end") else end
-            return s, e
-        return resolve_range(mode)
-    return start, end
 # FEAT-1 变换链选项: 口径类 (仅财务类序列) + 形态类 (任意序列)
 _CALIBER_TRANSFORMS = ["ttm", "single_q", "yoy", "qoq"]
 _SHAPE_TRANSFORMS = ["ma:4", "ma:8", "ewm:4", "normalize", "log", "diff", "cumsum", "winsorize"]
@@ -87,67 +74,56 @@ def _bump_epoch(i: int) -> None:
     _epochs()[i] += 1
 
 
-def _slot_time_control(i: int, slot: dict, start, end):
-    """子图时间窗口控件: 默认跟随顶部; 设置后本图按自身窗口取数 (参考线统计同窗口).
+def _default_slots(repo) -> list:
+    """v1.14.0 打开默认三图: 估值三线走势 / 市值与营收 / 现金流与负债 (+1 空槽)."""
+    slots: list = []
+    for name in _DEFAULT_PRESETS:
+        preset = repo.preset_get(name)
+        slots.append(
+            {"preset": name, "config": copy.deepcopy(preset["config"])} if preset else None
+        )
+    return slots + [None] * (_MAX_SLOTS - len(slots))
 
-    返回本图实际生效的 (start, end). 配置存入 config["time_window"]/
-    ["time_start"]/["time_end"], 随模板与工作台布局保存.
-    """
-    config = slot["config"]
-    cur = config.get("time_window") or "inherit"
-    if cur not in _TIME_WINDOW_LABELS:
-        cur = "inherit"
-    cols = st.columns([1, 2])
-    mode = cols[0].selectbox(
-        "时间窗口", list(_TIME_WINDOW_LABELS), index=list(_TIME_WINDOW_LABELS).index(cur),
-        format_func=lambda m: _TIME_WINDOW_LABELS[m], key=_k(i, "tw"),
-    )
-    if mode != cur:
-        cfg = dict(config)
-        if mode == "inherit":
-            for key in ("time_window", "time_start", "time_end"):
-                cfg.pop(key, None)
-        else:
-            cfg["time_window"] = mode
-            if mode == "custom":
-                ds, de = _default_span()
-                cfg.setdefault(
-                    "time_start",
-                    str(pd.Timestamp(start).date()) if start is not None else str(ds),
-                )
-                cfg.setdefault(
-                    "time_end",
-                    str(pd.Timestamp(end).date()) if end is not None else str(de),
-                )
+
+def _global_excludes() -> list:
+    """v1.14.0 全局数据屏蔽 (FR-17 统一控制): 会话态, 应用于所有图."""
+    if "ws_exclude" not in st.session_state:
+        st.session_state.ws_exclude = []
+    return st.session_state.ws_exclude
+
+
+def _global_exclude_panel() -> None:
+    """全局屏蔽段管理: 添加/移除, 对所有图的绘图与参考线统计生效."""
+    excludes = _global_excludes()
+    with st.expander(f"🚫 数据屏蔽 · 全局 ({len(excludes)} 段) — 屏蔽段内数据不参与所有图的绘图与统计"):
+        changed = False
+        kept: list[dict] = []
+        for j, r in enumerate(excludes):
+            c1, c2 = st.columns([4, 1])
+            c1.caption(f"段 {j + 1}: {r.get('start') or '最早'} ~ {r.get('end') or '最新'}")
+            if c2.button("移除", key=f"ws_gexdel_{j}"):
+                changed = True
             else:
-                cfg.pop("time_start", None)
-                cfg.pop("time_end", None)
-        slot["config"] = cfg
-    if mode == "custom":
-        ds, de = _default_span()
-        cur_s = pd.Timestamp(
-            slot["config"].get("time_start")
-            or (pd.Timestamp(start).date() if start is not None else ds)
-        ).date()
-        cur_e = pd.Timestamp(
-            slot["config"].get("time_end")
-            or (pd.Timestamp(end).date() if end is not None else de)
-        ).date()
-        c1, c2 = st.columns(2)
-        s_in = c1.date_input("子图起", value=cur_s, key=_k(i, "tw_start"))
-        e_in = c2.date_input("子图止", value=cur_e, key=_k(i, "tw_end"))
-        if s_in > e_in:
-            s_in = e_in  # 起晚于止 → 回退到止日, 不抛异常
-        if (
-            str(s_in) != str(slot["config"].get("time_start"))
-            or str(e_in) != str(slot["config"].get("time_end"))
-        ):
-            slot["config"] = {**slot["config"], "time_start": str(s_in), "time_end": str(e_in)}
-    elif mode == "inherit":
-        cols[1].caption("未设置 → 使用顶部时间范围")
-    else:
-        cols[1].caption("本图独立时间窗口")
-    return _resolve_slot_range(slot["config"], start, end)
+                kept.append(r)
+        c1, c2, c3 = st.columns([2, 2, 1])
+        new_start = c1.date_input("屏蔽起", value=None, key="ws_gexstart")
+        new_end = c2.date_input("屏蔽止", value=None, key="ws_gexend")
+        if c3.button("＋ 添加", key="ws_gexadd", width="stretch"):
+            if new_start and new_end and new_start <= new_end:
+                kept.append({"start": str(new_start), "end": str(new_end)})
+                changed = True
+            else:
+                st.warning("请选择有效的起止日期 (起 ≤ 止)")
+        if changed:
+            st.session_state.ws_exclude = kept
+            st.rerun()
+
+
+def _effective_config(slot: dict) -> dict:
+    """渲染用配置: 全局屏蔽覆盖单图 exclude; 旧版子图时间窗口残留忽略."""
+    config = {k: v for k, v in slot["config"].items() if k not in _LEGACY_WINDOW_KEYS}
+    config["exclude"] = _global_excludes()
+    return config
 
 
 def _load_preset_into_slot(repo, i: int, name: str) -> None:
@@ -166,7 +142,7 @@ def _top_bar(repo) -> tuple[str, tuple]:
         st.info("关注清单为空 → 先到「数据管理」添加公司并同步")
         st.stop()
     c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
-    code = c1.selectbox("公司 (切换后四图联动)", list(opts), format_func=lambda c: opts[c], key="ws_code")
+    code = c1.selectbox("公司 (切换后全部图联动)", list(opts), format_func=lambda c: opts[c], key="ws_code")
     # 顶部时间范围: 起/止日期直接调整 (默认近8年); 旧会话残留的 range 下拉状态忽略
     st.session_state.pop("ws_range", None)
     d_start, d_end = _default_span()
@@ -184,6 +160,8 @@ def _top_bar(repo) -> tuple[str, tuple]:
 
     with st.expander("💾 工作台保存 / 恢复 · 模板库管理"):
         _workspace_and_templates(repo)
+
+    _global_exclude_panel()
 
     if not company_has_data(repo, code):
         st.warning(f"{opts[code]} 暂无数据 → 到「数据管理」页一键同步")
@@ -212,6 +190,11 @@ def _workspace_and_templates(repo) -> None:
             if c2.button("📂 恢复", width="stretch"):
                 cfg = repo.preset_get(pick, type_="workspace")["config"]
                 loaded = cfg.get("slots", [])[:_MAX_SLOTS]
+                # v1.14.0: 旧布局残留的子图时间窗口/单图屏蔽清理 (全局统一控制)
+                for s in loaded:
+                    if s and isinstance(s.get("config"), dict):
+                        for key in (*_LEGACY_WINDOW_KEYS, "exclude"):
+                            s["config"].pop(key, None)
                 st.session_state.ws_slots = loaded + [None] * (_MAX_SLOTS - len(loaded))
                 for j in range(_MAX_SLOTS):
                     _bump_epoch(j)
@@ -354,34 +337,6 @@ def _config_panel(repo, code: str, i: int, slot: dict) -> None:
             st.error(str(exc))
 
 
-def _exclude_panel(i: int, slot: dict) -> None:
-    """FR-17 单图数据屏蔽: 每图独立配置屏蔽时间段, 随模板/工作台保存."""
-    config = slot["config"]
-    excludes = config.get("exclude", [])
-    with st.expander(f"🚫 数据屏蔽 ({len(excludes)} 段) — 屏蔽段内数据不参与绘图与统计"):
-        changed = False
-        kept: list[dict] = []
-        for j, r in enumerate(excludes):
-            c1, c2 = st.columns([4, 1])
-            c1.caption(f"段 {j + 1}: {r.get('start') or '最早'} ~ {r.get('end') or '最新'}")
-            if c2.button("移除", key=f"ws_{i}_exdel_{j}"):
-                changed = True
-            else:
-                kept.append(r)
-        c1, c2, c3 = st.columns([2, 2, 1])
-        new_start = c1.date_input("屏蔽起", value=None, key=_k(i, "exstart"))
-        new_end = c2.date_input("屏蔽止", value=None, key=_k(i, "exend"))
-        if c3.button("＋ 添加", key=f"ws_{i}_exadd", width="stretch"):
-            if new_start and new_end and new_start <= new_end:
-                kept.append({"start": str(new_start), "end": str(new_end)})
-                changed = True
-            else:
-                st.warning("请选择有效的起止日期 (起 ≤ 止)")
-        if changed:
-            slot["config"] = {**config, "exclude": kept}
-            st.rerun()
-
-
 def _stats_expander(repo, code: str, config: dict, start, end) -> None:
     if "series" not in config:
         return
@@ -414,15 +369,15 @@ def _stats_expander(repo, code: str, config: dict, start, end) -> None:
 def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
     title = slot["preset"] or "自由叠图 (未命名)"
     st.markdown(f"##### 图 {i + 1} · {title}")
-    # 子图时间窗口: 未设置 → 跟随顶部; 设置了 → 本图生效范围 (start/end 改写为本图范围)
-    start, end = _slot_time_control(i, slot, start, end)
-    config = slot["config"]
+    # v1.14.0: 全局范围/屏蔽统一生效 (子图独立时间窗口已移除)
+    config = _effective_config(slot)
 
     is_module = "module" in config
     editing = st.session_state.get(f"ws_edit_{i}", False)
     if editing and not is_module:
         with st.container(border=True):
             _config_panel(repo, code, i, slot)
+            config = _effective_config(slot)  # 配置面板可能刚更新 series
 
     # FR-19 科目结构图: 分组编辑器 (拖拽合并科目, 方案可保存复用)
     if config.get("module") == "structure_bar":
@@ -440,12 +395,13 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
 
             render_group_editor(repo, code, i, slot)
 
-    # PE/PS/PB 估值模块: 参考线两组勾选框 (分位线/方差线, UI-4 v2);
-    # 参考线统计基于本图实际显示的时间段 → 由上方「时间窗口」(子图/顶部) 决定
-    if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation"):
+    # 估值模块 (PE/PS/PB 单图与三线走势): 参考线两组勾选框 (分位线/方差线, UI-4 v2);
+    # 参考线统计基于全局范围+屏蔽后实际显示时间段
+    if config.get("module") in ("pe_valuation", "ps_valuation", "pb_valuation", "valuation_trio"):
         from bizlens.charts.modules import BAND_GROUPS, _BAND_GROUP_LABELS, normalize_bands
 
-        cur_bands = normalize_bands(config.get("bands", "both"))
+        default_bands = "sigma" if config.get("module") == "valuation_trio" else "both"
+        cur_bands = normalize_bands(config.get("bands", default_bands))
         # 旧模板部分勾选向上归整: 组内任一条开 → 整组视为开 (不丢已有可见线), 归整写回 config
         group_on = {g: any(cur_bands[k] for k in keys) for g, keys in BAND_GROUPS.items()}
         c1, c2 = st.columns(2)
@@ -454,21 +410,40 @@ def _occupied_slot(repo, code: str, i: int, slot: dict, start, end) -> None:
         on = {"quantile": q_on, "sigma": s_on}
         bands = {k: on[g] for g, keys in BAND_GROUPS.items() for k in keys}
         if bands != cur_bands:
-            slot["config"] = {**config, "bands": bands}
+            slot["config"] = {**slot["config"], "bands": bands}
+            config = {**config, "bands": bands}
 
-    _exclude_panel(i, slot)
+    # 现金流与负债: 报告期点选切换 (选项跟随全局范围, 默认最新一期)
+    if config.get("module") == "cashflow_debt":
+        periods = repo.financial_periods(code)
+        if start is not None:
+            periods = [p for p in periods if pd.Timestamp(p) >= start]
+        if end is not None:
+            periods = [p for p in periods if pd.Timestamp(p) <= end]
+        if periods:
+            cur = config.get("period") if config.get("period") in periods else periods[0]
+            pick = st.selectbox(
+                "财报季度 (现金流单季净额 / 负债期末余额)", periods, index=periods.index(cur),
+                # key 随公司/范围变化: 选项集变了即重建控件, 避免旧选中值不在新选项中报错
+                key=f"{_k(i, 'period')}_{code}_{start}_{end}",
+            )
+            if pick != config.get("period"):
+                slot["config"] = {**slot["config"], "period": pick}
+                config = {**config, "period": pick}
+        else:
+            st.info("全局范围内无财报季度数据")
 
     try:
-        fig = build_figure(repo, code, slot["config"], start, end)
+        fig = build_figure(repo, code, config, start, end)
         if not fig.data:
             st.info("当前范围内无可绘数据")
         else:
-            # key 随范围变化: 换范围即重建组件, 重置前端缩放状态, 保证实时按新窗口渲染
-            st.plotly_chart(fig, width="stretch", key=f"ws_fig_{i}_{start}_{end}")
+            # key 随范围/屏蔽变化: 换范围即重建组件, 重置前端缩放状态, 保证实时按新窗口渲染
+            st.plotly_chart(fig, width="stretch", key=f"ws_fig_{i}_{start}_{end}_{len(config.get('exclude') or [])}")
     except ValueError as exc:
         st.warning(f"无法渲染: {exc}")
 
-    _stats_expander(repo, code, slot["config"], start, end)
+    _stats_expander(repo, code, config, start, end)
 
     c1, c2, c3 = st.columns([1, 2, 1])
     if not is_module:
@@ -499,15 +474,14 @@ def render() -> None:
     repo = get_repo()
     code, (start, end) = _top_bar(repo)
 
+    if "ws_slots" not in st.session_state:
+        st.session_state.ws_slots = _default_slots(repo)
     slots = _slots()
-    for row in range(2):
-        cols = st.columns(2)
-        for col in range(2):
-            i = row * 2 + col
-            with cols[col]:
-                with st.container(border=True):
-                    if slots[i] is None:
-                        _empty_slot(repo, i)
-                    else:
-                        _occupied_slot(repo, code, i, slots[i], start, end)
-    st.caption("最多同屏 4 张图; 模板与公司无关, 顶部切换公司即一键套用全部图表")
+    # v1.14.0: 纵向从上到下排列 (不再 2×2 四宫格), 每图全宽
+    for i in range(_MAX_SLOTS):
+        with st.container(border=True):
+            if slots[i] is None:
+                _empty_slot(repo, i)
+            else:
+                _occupied_slot(repo, code, i, slots[i], start, end)
+    st.caption("纵向排列 · 顶部时间范围与全局数据屏蔽统一作用于所有图; 模板与公司无关, 切换公司即一键套用")

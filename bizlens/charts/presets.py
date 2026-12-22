@@ -1,4 +1,4 @@
-"""内置预设框架 (FR-16, 11 个) 与内置科目合并方案 (FR-19).
+"""内置预设框架 (FR-16, 14 个) 与内置科目合并方案 (FR-19).
 
 旧版 4 图 (git 历史 37f03ce) 的分析思路作为框架参考, 代码全部重写.
 预设公司无关: 只描述"画什么/怎么画", 公司由调用方决定.
@@ -81,6 +81,20 @@ BUILTIN_PRESETS: list[tuple[str, dict]] = [
             "series": [{"category": "quotes", "name": "close", "freq": "W-FRI"}],
         },
     ),
+    # v1.14.0 工作台默认三图 (纵向排列, 打开即显示)
+    ("估值三线走势", {"module": "valuation_trio", "bands": "sigma"}),
+    (
+        "市值与营收",
+        {
+            "series": [
+                {"category": "quotes", "name": "total_mv", "freq": "W-FRI", "axis": "left",
+                 "style": "line", "label": "市值(周五)"},
+                {"category": "financial", "name": "income.OPERATE_INCOME", "freq": "Q",
+                 "axis": "right", "style": "bar", "transforms": ["ttm"], "label": "营业收入(TTM)"},
+            ],
+        },
+    ),
+    ("现金流与负债", {"module": "cashflow_debt"}),
 ]
 
 

@@ -55,6 +55,12 @@ ITEM_LABELS: dict[str, str] = {
     "TREASURY_SHARES": "库存股", "OTHER_COMPRE_INCOME": "其他综合收益",
     "MINORITY_EQUITY": "少数股东权益", "PERPETUAL_BOND": "永续债",
     "PREFERRED_SHARES": "优先股",
+    "TOTAL_OTHER_PAYABLE": "其他应付款合计", "OTHER_LIAB": "其他负债", "LIAB_OTHER": "其他负债",
+    # 银行/非银金融科目 (东财银行资产负债表)
+    "ACCEPT_DEPOSIT": "吸收存款(客户存款)", "IOFI_DEPOSIT": "同业及其他金融机构存放",
+    "LOAN_PBC": "向央行借款", "BORROW_FUND": "拆入资金",
+    "DEPOSIT_INTERBANK": "同业存放", "SELL_REPO_FINASSET": "卖出回购金融资产款",
+    "CD_NOTE_PAYABLE": "应付同业存单",
     # 利润表
     "OPERATE_INCOME": "营业收入", "OPERATE_COST": "营业成本",
     "OPERATE_TAX_ADD": "税金及附加", "SALE_EXPENSE": "销售费用",
@@ -91,6 +97,7 @@ ITEM_LABELS: dict[str, str] = {
     "NETCASH_FINANCE": "筹资现金流净额",
     "CCE_ADD": "现金及等价物净增加额",
     "BEGIN_CCE": "期初现金及等价物余额", "END_CCE": "期末现金及等价物余额",
+    "END_CASH": "期末现金及等价物余额",
 }
 
 

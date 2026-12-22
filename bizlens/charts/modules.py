@@ -460,6 +460,201 @@ def structure_bar(
     return fig
 
 
+def _clip_range(s: pd.Series, start, end) -> pd.Series:
+    if s.empty:  # 空序列索引可能是 RangeIndex, 与 Timestamp 比较会抛 TypeError
+        return s
+    if start is not None:
+        s = s[s.index >= start]
+    if end is not None:
+        s = s[s.index <= end]
+    return s
+
+
+def valuation_trio(
+    repo: Repository,
+    code: str,
+    config: dict,
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
+    codes: list[str] | None = None,
+) -> go.Figure:
+    """PE/PS/PB 三线走势 (v1.14.0 默认图1): 三行共享 X 轴子图, 各自独立参考线.
+
+    参考线两组勾选框 (分位线/方差线), 缺省方差线 (均值±1σ);
+    统计基于全局范围+屏蔽后各线实际显示区间. 三序列量纲不同 (PE~十/PS~个位/PB~1),
+    不做归一化叠画, 分行保留绝对值与参考线语义.
+    """
+    from plotly.subplots import make_subplots
+
+    excludes = config.get("exclude")
+    pe = apply_exclude(get_series(repo, code, "quotes", "pe_ttm", start, end, "D"), excludes)
+    ps = apply_exclude(_clip_range(ps_ttm_series(repo, code), start, end), excludes)
+    pb = apply_exclude(_clip_range(pb_parent_series(repo, code), start, end), excludes)
+    rows_data = [("PE(TTM)", pe, 1), ("PS(TTM)", ps, 2), ("PB(归母)", pb, 2)]
+    if all(s.dropna().empty for _, s, _ in rows_data):
+        raise ValueError(f"{code} 无估值数据 (PE/PS/PB 均缺), 请先同步")
+
+    bands = normalize_bands(config.get("bands", "sigma"))
+    fig = make_subplots(
+        rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06,
+        subplot_titles=("PE(TTM)", "PS(TTM)", "PB(归母)"),
+    )
+    for row, (label, s, prec) in enumerate(rows_data, start=1):
+        if s.dropna().empty:
+            continue
+        fig.add_trace(go.Scatter(x=s.index, y=s.values, name=label, mode="lines"), row=row, col=1)
+        yref = "y" if row == 1 else f"y{row}"
+        _valuation_bands(fig, s.dropna(), {"bands": bands}, precision=prec, yref=yref)
+        fig.update_yaxes(title_text=label, row=row, col=1)
+    fig.update_layout(
+        title=config.get("title") or f"{code} 估值三线走势 · {_bands_label(bands)}",
+        template=TEMPLATE_NAME, hovermode="x unified", height=720,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02),
+    )
+    return fig
+
+
+# ----------------------------------------------------------------------
+# 现金流与负债 (v1.14.0 默认图3): 同类科目合并, 按报告期点选切换
+# ----------------------------------------------------------------------
+# 合并方案公司无关: 每个"槽位"给候选科目 (按序取第一个该公司有数据的),
+# 避免 EM 汇总项与明细项双重计算 (NOTE_ACCOUNTS_PAYABLE vs ACCOUNTS_PAYABLE+NOTE_PAYABLE,
+# TOTAL_OTHER_PAYABLE vs DIVIDEND_PAYABLE+INTEREST_PAYABLE+OTHER_PAYABLE).
+_CF_FLOW_SLOTS = [
+    ("经营现金流净额", [("NETCASH_OPERATE",)]),
+    ("投资现金流净额", [("NETCASH_INVEST",)]),
+    ("筹资现金流净额", [("NETCASH_FINANCE",)]),
+]
+_CF_STOCK_SLOTS = [("期末现金及等价物", [("END_CCE", "END_CASH")])]
+_DEBT_SLOTS = [
+    ("有息负债", [
+        ("SHORT_LOAN",), ("LONG_LOAN",), ("BOND_PAYABLE",), ("LEASE_LIAB",),
+        ("NONCURRENT_LIAB_1YEAR",),
+        # 银行/非银金融: 向央行借款/拆入/同业存放/卖出回购/发行存单
+        ("LOAN_PBC",), ("BORROW_FUND",), ("DEPOSIT_INTERBANK",),
+        ("SELL_REPO_FINASSET",), ("CD_NOTE_PAYABLE",),
+    ]),
+    ("客户存款", [("ACCEPT_DEPOSIT",), ("IOFI_DEPOSIT",)]),
+    ("经营负债", [
+        ("NOTE_ACCOUNTS_PAYABLE", "ACCOUNTS_PAYABLE", "NOTE_PAYABLE"),
+        ("ADVANCE_RECEIVABLES",), ("CONTRACT_LIAB",),
+        ("STAFF_SALARY_PAYABLE",), ("TAX_PAYABLE",),
+        ("TOTAL_OTHER_PAYABLE", "DIVIDEND_PAYABLE", "INTEREST_PAYABLE", "OTHER_PAYABLE"),
+    ]),
+    ("其他负债", [
+        ("OTHER_CURRENT_LIAB", "CURRENT_LIAB_OTHER"),
+        ("OTHER_NONCURRENT_LIAB", "NONCURRENT_LIAB_OTHER"),
+        ("DEFER_INCOME",), ("DEFER_TAX_LIAB",), ("PREDICT_LIAB",),
+        ("LONG_PAYABLE",), ("OTHER_LIAB", "LIAB_OTHER"),
+    ]),
+]
+
+
+def _resolve_slots(repo: Repository, code: str, statement: str, slots: list) -> list[dict]:
+    """槽位 → 实际分组: 每槽取首个有数据候选; 经营负债的汇总/明细互斥展开.
+
+    候选元组含多个科目时: 若为首个汇总项 (NOTE_ACCOUNTS_PAYABLE/TOTAL_OTHER_PAYABLE)
+    且有数据 → 仅取汇总项; 否则取其余全部有数据明细项 (防双重计算).
+    """
+    groups: list[dict] = []
+    for name, slot_list in slots:
+        items: list[str] = []
+        for alts in slot_list:
+            avail = [
+                it for it in alts
+                if not financial_series(repo, code, statement, it).dropna().empty
+            ]
+            if not avail:
+                continue
+            if len(alts) > 1 and alts[0] in ("NOTE_ACCOUNTS_PAYABLE", "TOTAL_OTHER_PAYABLE"):
+                if alts[0] in avail:
+                    items.append(alts[0])  # 汇总项有数据 → 仅取汇总, 不再加明细
+                else:
+                    items.extend(avail)  # 无汇总 → 全部有数据明细
+            else:
+                items.append(avail[0])
+        if items:
+            groups.append({"name": name, "items": items})
+    return groups
+
+
+def cashflow_debt(
+    repo: Repository,
+    code: str,
+    config: dict,
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
+    codes: list[str] | None = None,
+) -> go.Figure:
+    """现金流与负债 (单季净额/期末余额), 同类科目自动合并, config['period'] 点选季度.
+
+    口径: 三大现金流净额 = 单季 (本期累计-上期累计, Q1 即本期);
+    期末现金/负债 = 期末时点值. 金融企业自动适配 (客户存款/同业负债入组).
+    """
+    from plotly.subplots import make_subplots
+
+    from bizlens.charts.theme import COLORWAY
+    from bizlens.series.grouping import aggregate, item_label
+    from bizlens.series.transforms import to_single_q
+
+    cf_groups = _resolve_slots(repo, code, "cashflow", _CF_FLOW_SLOTS + _CF_STOCK_SLOTS)
+    debt_groups = _resolve_slots(repo, code, "balance", _DEBT_SLOTS)
+    if not cf_groups and not debt_groups:
+        raise ValueError(f"{code} 无现金流/负债科目数据, 请先同步")
+
+    df_cf, _ = aggregate(repo, code, "cashflow", cf_groups) if cf_groups else (pd.DataFrame(), [])
+    df_debt, _ = aggregate(repo, code, "balance", debt_groups) if debt_groups else (pd.DataFrame(), [])
+    flow_names = {n for n, _ in _CF_FLOW_SLOTS}
+    for col in df_cf.columns:
+        if col in flow_names:
+            df_cf[col] = to_single_q(df_cf[col])
+
+    periods = sorted(set(df_cf.index) | set(df_debt.index), reverse=True)
+    if start is not None:
+        periods = [p for p in periods if p >= start]
+    if end is not None:
+        periods = [p for p in periods if p <= end]
+    if not periods:
+        raise ValueError(f"{code} 全局范围内无财报季度数据")
+    period = pd.Timestamp(config["period"]) if config.get("period") else periods[0]
+    if period not in periods:
+        period = periods[0]
+
+    members = {g["name"]: "、".join(item_label(it) for it in g["items"])
+               for g in cf_groups + debt_groups}
+    fig = make_subplots(
+        rows=1, cols=2, horizontal_spacing=0.14,
+        subplot_titles=("现金流 (单季净额 · 期末现金)", "负债 (期末余额)"),
+    )
+    for col, (df, groups) in enumerate(((df_cf, cf_groups), (df_debt, debt_groups)), start=1):
+        if df.empty or period not in df.index:
+            continue
+        row = df.loc[period].dropna()
+        row = row[[g["name"] for g in groups if g["name"] in row.index]]
+        if row.empty:
+            continue
+        names = list(row.index)
+        fig.add_trace(go.Bar(
+            x=row.values / 1e8, y=names, orientation="h",
+            marker=dict(
+                color=[COLORWAY[i % len(COLORWAY)] for i in range(len(names))],
+                line=dict(color=CANVAS, width=0.5),
+            ),
+            customdata=[members.get(n, "") for n in names],
+            hovertemplate="%{y}: %{x:,.2f} 亿元<br>含: %{customdata}<extra></extra>",
+            showlegend=False,
+        ), row=1, col=col)
+    if not fig.data:
+        raise ValueError(f"{code} {period.date()} 无可绘现金流/负债数据")
+    fig.update_layout(
+        title=config.get("title") or f"{code} 现金流与负债 · {period.date()}",
+        template=TEMPLATE_NAME, hovermode="closest", height=420,
+        margin=dict(l=140, r=40, t=80, b=40),
+    )
+    fig.update_xaxes(title_text="亿元", zeroline=True)
+    return fig
+
+
 MODULE_BUILDERS = {
     "pe_valuation": pe_valuation,
     "ps_valuation": ps_valuation,
@@ -467,4 +662,6 @@ MODULE_BUILDERS = {
     "segments_composition": segments_composition,
     "multi_compare": multi_compare,
     "structure_bar": structure_bar,
+    "valuation_trio": valuation_trio,
+    "cashflow_debt": cashflow_debt,
 }

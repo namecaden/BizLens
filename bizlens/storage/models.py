@@ -113,7 +113,7 @@ class BusinessSegment(Base):
 class ChartPreset(Base):
     """图表模板 / 工作台布局 (FR-16, 公司无关, 随 .db 迁移).
 
-    type: chart (单图模板) / workspace (四图工作台布局)
+    type: chart (单图模板) / workspace (工作台布局, v1.14.0 起纵向排列)
     config: JSON 字符串
     builtin: 内置预设标记, 不可删除
     """
